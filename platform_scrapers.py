@@ -273,5 +273,5 @@ async def parse_avito(page, query: str) -> list[str]:
 PLATFORM_HANDLERS = {
     "Яндекс Исполнители": parse_yandex_services,
     "Профи.ру": parse_profi_ru,
-    "Авито": parse_avito,
+    "Авито Услуги": parse_avito,
 }

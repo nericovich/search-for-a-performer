@@ -26,7 +26,7 @@ YD_REMOTE_FOLDER = "/Search_Quality_Archive"
 PLATFORM_SERP_HEIGHTS = {
     "Яндекс Исполнители": 2300,
     "Профи.ру": 6000,
-    "Авито": 2200,
+    "Авито Услуги": 2200,
 }
 
 def parse_scenario_filter(raw_items: list[str] | None) -> set[str] | None:
