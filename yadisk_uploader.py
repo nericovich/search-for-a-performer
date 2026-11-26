@@ -10,6 +10,9 @@ def zip_and_upload_to_yadisk(archive_dir: Path, yd_token: str | None, remote_fol
         for file in archive_dir.rglob("*"):
             if file.is_file():
                 zf.write(file, file.relative_to(archive_dir))
+                
+    # return str(zip_path)
+    
 
     if not yd_token:
         print("YANDEX_DISK_TOKEN не задан в .env. Локальный архив сохранён:", zip_path)

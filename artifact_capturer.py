@@ -59,6 +59,16 @@ async def capture_card_artifacts(page, archive_dir: Path, card_url: str, row_id:
         ),
         encoding="utf-8",
     )
+
+    original_viewport = page.viewport_size
+    is_avito = "avito.ru" in card_url
+    if is_avito and original_viewport:
+        await page.set_viewport_size({"width": original_viewport["width"], "height": 4200})
+        await page.wait_for_timeout(500)
+
     await page.screenshot(path=str(archive_dir / png_rel), full_page=False)
+
+    if is_avito and original_viewport:
+        await page.set_viewport_size(original_viewport)
 
     return f"{png_rel} | {html_rel} | {json_rel}"

@@ -25,8 +25,8 @@ YD_TOKEN = os.getenv("YANDEX_DISK_TOKEN")
 YD_REMOTE_FOLDER = "/Search_Quality_Archive"
 PLATFORM_SERP_HEIGHTS = {
     "Яндекс Исполнители": 2300,
-    "Профи.ру": 3000,
-    "YouDo": 1500,
+    "Профи.ру": 6000,
+    "Авито": 2200,
 }
 
 def parse_scenario_filter(raw_items: list[str] | None) -> set[str] | None:
@@ -113,7 +113,7 @@ async def main():
             timezone_id="Europe/Moscow",
             geolocation={"latitude": 59.9343, "longitude": 30.3351},
             permissions=["geolocation"],
-            viewport={"width": 1366, "height": 2200},
+            viewport={"width": 1366, "height": 900},
         )
         page = await context.new_page()
 
