@@ -1,3 +1,5 @@
+#include "search_observations.hpp"
+#include "marketplace.hpp"
 #include "yandex_profile.hpp"
 #include "report_publication.hpp"
 #include <json-c/json.h>
@@ -127,18 +129,22 @@ string decode(const string& part) {
     }
     return out;
 }
-std::optional<string> search_term(string url) {
+std::optional<string> query_parameter(string url, const string& key) {
     url = url.substr(0, url.find('#'));
     auto start = url.find('?');
     if (start == string::npos) return {};
     std::istringstream query(url.substr(start + 1));
     string part;
+    std::optional<string> result;
     while (std::getline(query, part, '&')) {
         auto eq = part.find('=');
-        if (decode(part.substr(0, eq)) == "searchTerm")
-            return eq == string::npos ? "" : decode(part.substr(eq + 1));
+        if (decode(part.substr(0, eq)) != key) continue;
+        string value = eq == string::npos ? "" : decode(part.substr(eq + 1));
+        if (key == "searchTerm") return value;
+        if (result && value != *result) throw std::runtime_error("conflicting " + key + " values");
+        result = value;
     }
-    return {};
+    return result;
 }
 std::wstring normalized(const string& value, const std::locale& locale) {
     std::mbstate_t state{};
@@ -172,7 +178,7 @@ std::ofstream output_file(const fs::path& path) {
     return out;
 }
 
-int run(const fs::path& root, const fs::path& metadata, const fs::path& output) {
+int run(const fs::path& root, const fs::path& metadata, const fs::path& output, const char* journal) {
     const auto markup = read_table(metadata / "markup.csv", {"row_id","scenario_id","slice","platform","planned_position"});
     const auto scenarios = read_table(metadata / "scenarios.csv", {"scenario_id","planned_query","query_type","target","condition"});
     const char* selected = std::setlocale(LC_CTYPE, "C.UTF-8");
@@ -187,6 +193,9 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
     reports::Publication publication(output);
     auto cards = output_file(publication.staged(reports::names[0]));
     auto absent = output_file(publication.staged(reports::names[1]));
+    auto searches = output_file(publication.staged(reports::names[2]));
+    SearchObservations observations;
+    if (journal) observations.load(journal, root, scenarios);
     std::set<string> stems, observed_ids, accepted_ids;
     std::set<std::tuple<string,string,string>> groups;
     int written = 0, matched = 0, missing = 0, mismatches = 0;
@@ -233,7 +242,7 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
             else { null_field(obj, key); report(path.string(), "missing " + sibling.filename().string()); }
         }
         for (auto key : {"scenario_id","slice","platform","planned_position","planned_query","query_type",
-                         "target","condition","name","description","position_in_results","is_ad","source_search_term","source_search_term_matches_plan"})
+                         "target","condition","name","description","profile_id","listing_id","listing_title","listing_unavailability_reason","seller_id","seller_name","position_in_results","is_ad","source_search_term","source_search_term_matches_plan"})
             null_field(obj, key);
         auto plan = markup.find(id);
         if (plan == markup.end()) report(path.string(), "no unique markup row for " + id);
@@ -258,9 +267,31 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
                 if (profile.name) put(obj, "name", *profile.name);
                 if (profile.description) put(obj, "description", *profile.description);
             }
+            const bool profi = row.at("platform") == "Профи.ру";
+            if (profi || row.at("platform") == "Авито Услуги") {
+                auto html = fs::path(path).replace_extension(".html");
+                try {
+                    auto local_id = profi ? query_parameter(source.at("url"), "profileId")
+                                          : avito_listing_id(source.at("url"));
+                    if (!local_id || local_id->empty()) throw std::runtime_error("missing ID in card URL");
+                    put(obj, profi ? "profile_id" : "listing_id", *local_id);
+                    if (json_object_object_get(obj, "html_path")) {
+                        auto fields = profi ? read_profi(html, *local_id) : read_avito(html, *local_id);
+                        for (auto& [key, value] : fields) put(obj, key, value);
+                        if (fields.count("listing_unavailability_reason")) {
+                            std::cerr << html << ": Объявление закрыто. (listing_closed)\n";
+                        } else {
+                            for (auto key : {profi ? "name" : "listing_title", "description"})
+                                if (!fields.count(key)) std::cerr << html << ": no unique usable " << key << '\n';
+                            if (!profi && !fields.count("seller_id")) std::cerr << html << ": no verified seller key\n";
+                            if (!profi && !fields.count("seller_name")) std::cerr << html << ": missing seller name\n";
+                        }
+                    }
+                } catch (const std::runtime_error& e) { std::cerr << html << ": " << e.what() << '\n'; }
+            }
             if (row.at("platform") == "Профи.ру") {
                 try {
-                    auto term = search_term(source["url"]);
+                    auto term = query_parameter(source.at("url"), "searchTerm");
                     if (term) {
                         auto canonical = normalized(*term, locale);
                         put(obj, "source_search_term", *term);
@@ -273,6 +304,7 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
                 } catch (const std::exception& e) { report(id, string("URL searchTerm: ") + e.what()); }
             }
         }
+        observations.attach(obj, id);
         write_line(cards, obj);
         ++written;
     }
@@ -285,6 +317,8 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
         write_line(absent, obj.get());
         ++missing;
     }
+    observations.write(searches, accepted_ids, markup);
+    searches.close();
     cards.close();
     absent.close();
     publication.publish();
@@ -295,10 +329,10 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output) 
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::cerr << "Usage: normalize_cards ARCHIVE_DIR METADATA_DIR OUTPUT_DIR\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "Usage: normalize_cards ARCHIVE_DIR METADATA_DIR OUTPUT_DIR [SEARCH_LOG.jsonl]\n";
         return 2;
     }
-    try { return run(argv[1], argv[2], argv[3]); }
+    try { return run(argv[1], argv[2], argv[3], argv[4]); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 2; }
 }

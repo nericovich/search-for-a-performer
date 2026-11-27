@@ -9,11 +9,11 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-// Both public filenames resolve through one symlink. rename(current) is the
+// All public filenames resolve through one symlink. rename(current) is the
 // commit point; a killed writer can leave only the inactive slot incomplete.
 namespace reports {
 namespace fs = std::filesystem;
-inline constexpr std::array names{"cards.jsonl", "missing_first_slice.jsonl"};
+inline constexpr std::array names{"cards.jsonl", "missing_first_slice.jsonl", "search_results.jsonl"};
 
 class DirectoryLock {
     int fd_;

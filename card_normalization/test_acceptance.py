@@ -89,6 +89,183 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(extract([faq, crumbs]), (None, None))
         self.assertEqual(extract([business, business]), (None, None))
 
+    def marketplace_card(self, platform, url):
+        self.table("markup", [
+            ["row_id", "scenario_id", "slice", "platform", "planned_position"],
+            ["good", "S001", "Первый", platform, 1],
+        ])
+        self.card("good", "good")
+        path = self.cards / "good.json"
+        data = json.loads(path.read_text())
+        data["url"] = url
+        path.write_text(json.dumps(data))
+        (self.cards / "good.png").touch()
+
+    def test_profi_selects_exact_profile(self):
+        self.marketplace_card("Профи.ру", "https://profi.ru/?wizardSession=abc&profileId=B&searchTerm=ремонт")
+        def block(key):
+            return (f'<div class="Profile_desktop_mainBlock__v"><h1 data-testid="profile_prep_name">{key}</h1>'
+                    f'<h3 data-shmid="profileAboutTitle">О себе</h3><div class="ui-markdown-text__v">'
+                    f'<p>Описание {key}</p></div><a href="/profile/{key}/reviews/" data-shmid="allReviewsLink">'
+                    'Отзывы</a></div>')
+        for keys, expected in [("AB", ("B", "Описание B")), ("AA", (None, None)), ("BB", (None, None))]:
+            (self.cards / "good.html").write_text("".join(block(k) for k in keys))
+            err = self.normalize(0)
+            row = json.loads((self.out / "cards.jsonl").read_text())
+            self.assertEqual((row["name"], row["description"]), expected)
+            self.assertEqual(row["profile_id"], "B")
+            self.assertTrue(row["source_search_term_matches_plan"])
+            if expected[0] is None:
+                self.assertIn("good.html", err)
+
+    def test_avito_uses_listing_without_seller_id(self):
+        self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123?from=5")
+        buyer = {"item": {"id": 123, "title": "Ремонт", "description": "<p>По записи</p>"},
+                 "seller": {"name": "Мастер"}, "currentUserId": 999}
+        for item_id in (123, 124):
+            buyer["item"]["id"] = item_id
+            state = {"loaderData": {"catalog-or-main-or-item": {"buyerItem": buyer}}}
+            (self.cards / "good.html").write_text(
+                '<script>window.__staticRouterHydrationData = JSON.parse(' +
+                json.dumps(json.dumps(state)) + ');</script>')
+            err = self.normalize(0)
+            row = json.loads((self.out / "cards.jsonl").read_text())
+            self.assertEqual(row["listing_id"], "123")
+            self.assertIsNone(row["seller_id"])
+            self.assertIsNone(row["name"])
+            if item_id == 123:
+                self.assertEqual((row["listing_title"], row["description"], row["seller_name"]),
+                                 ("Ремонт", "По записи", "Мастер"))
+            else:
+                self.assertIn("buyerItem.item.id", err)
+                self.assertTrue(all(row[k] is None for k in ("listing_title", "description", "seller_name")))
+
+    def test_avito_explicit_closed_listing(self):
+        self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123")
+        html = self.cards / "good.html"
+        self.normalize(1)
+        report = self.out / "cards.jsonl"
+        self.assertIsNone(json.loads(report.read_text())["listing_unavailability_reason"])
+        for message, item, expected in [
+            ("Объявление закрыто.", "123", "listing_closed"),
+            ("Объявление закрыто.", "999", None),
+            ("Страница не найдена.", "123", None),
+        ]:
+            route = {"type": "notFound", "message": message, "location": {"pathname": "/spb/remont_" + item}}
+            state = {"loaderData": {"catalog-or-main-or-item": route}}
+            html.write_text('<script>window.__staticRouterHydrationData = JSON.parse(' +
+                            json.dumps(json.dumps(state)) + ');</script>')
+            self.normalize(0)
+            row = json.loads(report.read_text())
+            self.assertEqual(row["listing_unavailability_reason"], expected)
+            self.assertEqual(row["listing_id"], "123")
+            self.assertEqual(row["extracted_text"], "Текст")
+
+    def with_log(self, observations, expected=0, diagnostics=()):
+        log = self.root / "search.jsonl"
+        log.write_text("".join(json.dumps(o) + "\n" for o in observations))
+        proc = subprocess.run([BINARY, self.root, self.root, self.out, log], text=True, capture_output=True)
+        self.assertEqual(proc.returncode, expected, proc.stderr)
+        for message in diagnostics:
+            self.assertIn(message, proc.stderr)
+        return [json.loads(line) for line in (self.out / "search_results.jsonl").read_text().splitlines()]
+
+    def test_load_error_with_impressions_preserves_publication(self):
+        self.card("good", "good")
+        (self.cards / "good.html").touch()
+        (self.cards / "good.png").touch()
+        obs = dict(collection_id="previous", status="ok",
+                   impressions=[dict(row_id="good", position_in_results=1, is_ad=False)])
+        self.with_log([obs])
+        names = ("cards.jsonl", "missing_first_slice.jsonl", "search_results.jsonl")
+        before = [(self.out / name).read_bytes() for name in names]
+        invalid = dict(collection_id="failed", status="load_error", impressions=[
+            dict(position_in_results=i, is_ad=False) for i in range(1, 6)])
+        self.with_log([dict(obs, collection_id="replacement"), invalid], expected=2,
+                      diagnostics=["search.jsonl:2: load_error"])
+        self.assertEqual(before, [(self.out / name).read_bytes() for name in names])
+
+    def test_links_require_accepted_card_in_this_delivery(self):
+        self.card("rejected", "rejected", omit="url")
+        # good is in the plan but has no file. invented is absent from both.
+        ids = ["invented", "good", "rejected", "invented"]
+        shows = [dict(row_id=key, display_name=key, position_in_results=i, is_ad=(i == 4))
+                 for i, key in enumerate(ids, 1)]
+        obs = dict(collection_id="run", status="ok", impressions=shows)
+        row, = self.with_log([obs], expected=1, diagnostics=[
+            "search.jsonl:1: run: no accepted card for row_id '" + key + "'" for key in ids])
+        self.assertEqual([s["display_name"] for s in row["impressions"]], ids)
+        self.assertEqual([s["row_id"] for s in row["impressions"]], [None]*4)
+        self.assertEqual([s["position_in_results"] for s in row["organic_top5"][:3]], [1, 2, 3])
+        self.assertEqual([s["row_id"] for s in row["organic_top5"][:3]], [None]*3)
+        self.assertEqual([s["row_id"] for s in row["ads"]], [None])
+        self.assertEqual([s["state"] for s in row["organic_top5"][:3]], ["filled"]*3)
+
+    def test_partial_evidence_under_uncertain_status(self):
+        shows = [dict(position_in_results=i, is_ad=False) for i in range(1, 6)]
+        for status in ["parse_error", "unknown"]:
+            obs = dict(collection_id="run", status=status, end_of_results=True)
+            partial, = self.with_log([dict(obs, impressions=shows[:2])])
+            self.assertEqual(partial["top5_state"], "partial")
+            self.assertEqual(partial["organic_top5"][2]["state"], "unknown")
+            full, = self.with_log([dict(obs, impressions=shows)])
+            self.assertEqual(full["top5_state"], "confirmed")
+            self.assertEqual(full["status"], status)
+
+    def test_search_top5_and_unsaved_ads(self):
+        shows = [dict(position_in_results=i, is_ad=ad, display_name=name)
+                 for i, (name, ad) in enumerate(zip("хАБхВГДЕ", [True, False, False, True] + [False]*4), 1)]
+        observation = dict(collection_id="run", status="ok", impressions=shows[::-1])
+        result, = self.with_log([observation])
+        self.assertEqual(result["top5_state"], "confirmed")
+        self.assertEqual([i["position_in_results"] for i in result["ads"]], [1, 4])
+        self.assertEqual([i["position_in_results"] for i in result["organic_top5"]], [2, 3, 5, 6, 7])
+        top = [i for i in result["impressions"] if i["organic_position"] is not None]
+        self.assertEqual("".join(i["display_name"] for i in top), "АБВГД")
+        self.assertEqual([i["organic_position"] for i in top], [1, 2, 3, 4, 5])
+        shows[1]["is_ad"] = None
+        partial, = self.with_log([observation])
+        self.assertEqual(partial["top5_state"], "partial")
+        self.assertTrue(all(i["organic_position"] is None for i in partial["impressions"]))
+        observation["impressions"] = shows[2:]
+        gap, = self.with_log([observation])
+        self.assertEqual(gap["top5_state"], "partial")
+        self.assertTrue(all(s["state"] == "unknown" for s in gap["organic_top5"]))
+
+    def test_short_truncated_and_status_without_cards(self):
+        shows = [dict(position_in_results=i, is_ad=False) for i in (1, 2, 3)]
+        log = [dict(collection_id="short", status="ok", impressions=shows, end_of_results=True),
+               dict(collection_id="crop", status="ok", impressions=shows)]
+        log.extend(dict(collection_id=s, status=s, impressions=[])
+                   for s in ["empty", "load_error", "parse_error", "unknown"])
+        rows = self.with_log(log)
+        self.assertEqual([r["status"] for r in rows], [r["status"] for r in log])
+        self.assertEqual([r["top5_state"] for r in rows],
+                         ["confirmed", "partial", "confirmed", "unverified", "unverified", "unverified"])
+        for row, tail in zip(rows, ["empty", "unknown", "empty", "unknown", "unknown", "unknown"]):
+            self.assertEqual([v["state"] for v in row["organic_top5"][3:]], [tail, tail])
+
+    def test_repeat_and_closed_listing_in_search(self):
+        self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123")
+        route = {"type": "notFound", "message": "Объявление закрыто.", "location": {"pathname": "/spb/remont_123"}}
+        state = {"loaderData": {"catalog-or-main-or-item": route}}
+        (self.cards / "good.html").write_text('<script>window.__staticRouterHydrationData = JSON.parse(' +
+                                              json.dumps(json.dumps(state)) + ');</script>')
+        obs = dict(collection_id="av", platform="Авито Услуги", status="ok", impressions=[
+            dict(position_in_results=1, row_id="good", is_ad=False),
+            dict(position_in_results=2, row_id="good", is_ad=False),
+            dict(position_in_results=3, is_ad=True, ad_label="Продвинуто")])
+        result, = self.with_log([obs])
+        self.assertEqual(result["status"], "ok")
+        card = json.loads((self.out / "cards.jsonl").read_text())
+        self.assertEqual(card["listing_unavailability_reason"], "listing_closed")
+        self.assertIsNone(card["position_in_results"])
+        self.assertEqual([i["position_in_results"] for i in card["search_impressions"]], [1, 2])
+        self.assertEqual([i["organic_position"] for i in card["search_impressions"]], [1, 2])
+        self.assertEqual(result["impressions"][2]["ad_label"], "Продвинуто")
+        self.assertIsNone(result["impressions"][2]["is_ad"])
+        self.assertEqual(result["top5_state"], "partial")
+
     def test_completeness_with_misnamed_card(self):
         planned = "S001-1-1-1"
         self.table("markup", [
