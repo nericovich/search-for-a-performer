@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Качество поиска исполнителей</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #162936; background: #eaf0f3; font-synthesis: none; --line: #d7e1e6; --muted: #4b6471; --teal: #087a70; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #086c65; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible, select:focus-visible { outline: 3px solid #138f81; outline-offset: 3px; }
+header { background: #102b38; color: #f7fbfb; }
+.wrap { width: min(1220px, calc(100% - 48px)); margin-inline: auto; }
+nav { display: flex; flex-wrap: wrap; gap: 12px 28px; padding-block: 20px; border-bottom: 1px solid #39515d; font-size: .9rem; }
+nav a { color: #deeaf0; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 360px); gap: 32px; align-items: end; padding-block: 44px 62px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(2.15rem, 5vw, 4.1rem); line-height: 1.01; letter-spacing: -.055em; max-width: 13ch; }
+h2 { font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.035em; }
+h3 { font-size: 1.13rem; }
+.kicker { color: #abdbd7; font-size: .88rem; margin-bottom: 14px; }
+.hero-note { padding-left: 20px; border-left: 2px solid #55c5b7; color: #d5e5ea; line-height: 1.5; }
+main { position: relative; margin-top: -25px !important; padding-bottom: 48px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stat, .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.stat { padding: 18px; }
+.stat strong { display: block; font-size: clamp(1.6rem, 4vw, 2.45rem); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.stat span, .muted, small { color: var(--muted); line-height: 1.45; }
+.stat span, small { font-size: .875rem; }
+section { margin-top: 30px; scroll-margin-top: 16px; }
+.section-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 20px; margin-bottom: 12px; }
+.section-head p { margin-top: 5px; }
+.panel { padding: 18px; min-width: 0; }
+.panel + .panel { margin-top: 12px; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+label { display: grid; gap: 4px; font-size: .875rem; color: var(--muted); }
+select { appearance: none; min-height: 40px; padding: 6px 32px 6px 10px; font: inherit; color: #162936; border: 1px solid #aebfc8; border-radius: 6px; background: linear-gradient(45deg, transparent 48%, #4b6471 52%) right 16px center / 5px 5px no-repeat, linear-gradient(135deg, #4b6471 48%, transparent 52%) right 11px center / 5px 5px no-repeat, #fff; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .875rem; font-variant-numeric: tabular-nums; text-align: left; }
+th, td { padding: 12px 10px; vertical-align: top; border-bottom: 1px solid #e3eaee; }
+thead { background: #f2f7f8; }
+th { font-weight: 650; color: #244652; }
+tbody tr:last-child > * { border-bottom: 0; }
+td small { display: block; }
+caption { text-align: left; padding-bottom: 10px; color: var(--muted); }
+.panel h3 + *, .panel p + *, details + details { margin-top: 12px; }
+.empty { background: #f0f7f7; border-radius: 8px; padding: 12px 14px; color: #29545a; line-height: 1.5; }
+.evidence { border-top: 3px solid #158d81; }
+.copy { line-height: 1.55; }
+details { line-height: 1.55; }
+summary { cursor: pointer; font-weight: 650; color: #285160; }
+.meter { display: block; width: 100%; height: 7px; margin-top: 12px; border: 0; border-radius: 8px; background: #deebee; overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--teal); }
+@media (max-width: 700px) {
+    .wrap { width: calc(100% - 28px); }
+    .hero { grid-template-columns: 1fr; gap: 18px; padding-block: 30px 45px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat, .panel { padding: 12px; }
+}
+@media print {
+    .wrap { width: 100%; }
+    header, thead, .empty { color: black; background: white; }
+    header p { color: black !important; }
+    nav, .filters { display: none; }
+    main { margin-top: 0 !important; }
+}
+</style>
+</head>
+<body>
+<header>
+    <div class="wrap">
+        <nav aria-label="Разделы">
+            <a href="#quality">Качество</a><a href="#comparison">Сравнение</a>
+            <a href="#archive">Массовый сбор</a><a href="#evidence">Проблемный сценарий</a>
+        </nav>
+        <div class="hero">
+            <div><p class="kicker">Санкт-Петербург · Ремонт стиральных машин</p><h1>Качество поиска исполнителей</h1></div>
+            <p class="hero-note" id="coverage-note"></p>
+        </div>
+    </div>
+</header>
+<main class="wrap">
+    <div class="stats" id="stats"></div>
+    <section id="quality">
+        <div class="section-head">
+            <div><h2>Качество топ-5</h2><p class="muted">По площадкам и типам запросов</p></div>
+            <div class="filters">
+                <label>Срез <select id="slice"><option>Первый</option><option>Повторный</option></select></label>
+                <label>Тип запроса <select id="type"><option value="">Все типы</option></select></label>
+            </div>
+        </div>
+        <div class="panel">
+            <div class="table-wrap" id="quality-table" tabindex="0" role="region" aria-label="Таблица качества поиска" aria-live="polite"></div>
+            <p id="quality-note" class="empty"></p>
+        </div>
+    </section>
+    <section id="comparison">
+        <div class="section-head"><div><h2>Сравнение</h2><p class="muted">Одинаковый вес каждого общего сценария</p></div></div>
+        <div class="panel"><h3>Площадки в выбранном срезе</h3><div class="table-wrap" id="platform-comparison"></div></div>
+        <div class="panel"><h3>Первый и повторный срезы</h3><div class="table-wrap" id="slice-comparison"></div></div>
+    </section>
+    <section id="archive">
+        <div class="section-head"><h2>Массовый сбор</h2></div>
+        <div class="panel"><h3>Доступность и состав выдачи</h3><div id="mass-table" class="table-wrap"></div></div>
+        <div class="panel"><h3>Время и пиковая память</h3><div id="benchmark-table" class="table-wrap"></div></div>
+    </section>
+    <section id="evidence">
+        <div class="section-head"><h2>Проблемный сценарий</h2></div>
+        <div class="panel evidence copy" id="case"></div>
+        <div class="panel"><h3>Примеры из итоговой разметки</h3><div id="errors-table" class="table-wrap"></div></div>
+    </section>
+    <section class="panel" aria-label="Методика и источники">
+        <details open>
+            <summary>Как рассчитаны показатели</summary>
+            <p>Точный ответ требует оценки услуги 2 и подтверждения заданного условия. Верхняя граница допускает явно размеченное <code>unknown</code>, когда остальные оценки не исключают совпадение. Пустое место входит в знаменатель 5. Выдачи с неподтверждённым органическим порядком или отсутствующими итоговыми оценками исключаются из расчёта релевантности. Подтверждённая пустая выдача даёт 0%.</p>
+            <p>В сравнении площадок и срезов показаны общие доступные сценарии и подмножество с готовой оценкой на обеих сторонах. Жаккар считается для полных наборов стабильных ID с непустым объединением. Для Авито используется ID продавца. Повтором считается лишний показ уже учтённого исполнителя в той же органической выдаче. Средняя длина относится к подтверждённому топ-5.</p>
+        </details>
+        <details>
+            <summary>Источники</summary>
+            <p><a href="https://github.com/nericovich/search-for-a-performer/tree/187d6b15aeeabef6e2a3653cd97b2dc3c228b6dd">Таблица и сборщик команды</a> · <a href="https://github.com/nericovich/search-for-a-performer/tree/f666acd5a2f9790b00914934af47d4e78895fc32/card_normalization">Формат нормализованной выдачи</a></p>
+        </details>
+    </section>
+</main>
+<script>
+const data = /* DASHBOARD_DATA */;
+const table = (heads, rows, caption = '') => '<table>' + (caption ? '<caption>' + caption + '</caption>' : '')
+    + '<thead><tr>' + heads.map(head => '<th scope="col">' + head + '</th>').join('') + '</tr></thead><tbody>'
+    + rows.map(row => '<tr>' + row.map((cell, i) => i ? '<td>' + cell + '</td>' : '<th scope="row">' + cell + '</th>').join('') + '</tr>').join('')
+    + '</tbody></table>';
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch =>
+    ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+const empty = text => '<p class="empty">' + esc(text) + '</p>';
+const number = (value, digits = 1) => value === null ? '—' : value.toLocaleString('ru-RU', {maximumFractionDigits: digits});
+const percent = value => value === null ? '—' : number(value * 100) + '%';
+const range = ([low, high]) => low === high ? percent(low) : percent(low) + ' – ' + percent(high);
+const pair = (row, metric) => range(row.left[metric]) + '<small>' + range(row.right[metric]) + '</small>';
+const overlap = row => row.n ? number(row.value, 3) + '<small>пар: ' + row.n + '</small>' : '—';
+const link = (url, label) => url ? '<a href="' + esc(url) + '">' + esc(label) + '</a>' : '—';
+const stats = data.totals;
+
+$('coverage-note').textContent = stats.n
+    ? 'Для ' + stats.n + ' из ' + stats.total + ' запланированных выдач доступны метрики по итоговой разметке.'
+    : 'В текущей выгрузке пока нет выдач с подтверждённым органическим порядком и полной итоговой разметкой.';
+$('stats').innerHTML = [
+    [stats.sourceRows, 'Позиций с URL карточки', stats.dates.join(', ')],
+    [stats.finalized + ' / ' + stats.sourceRows, 'Позиций с итоговой оценкой', ''],
+    [stats.confirmed + ' / ' + stats.total, 'Подтверждённых топ-5 по плану', ''],
+    [range(stats.precision), 'Точность топ-5', 'Оценённых выдач: ' + stats.n],
+].map(([value, name, note]) => '<div class="stat"><strong>' + esc(value) + '</strong><span>' + esc(name)
+    + '</span>' + (note ? '<br><small>' + esc(note) + '</small>' : '') + '</div>').join('');
+
+for (const type of new Set(data.byType.flatMap(row => row.type ? [row.type] : []))) {
+    $('type').add(new Option(type, type));
+}
+function renderQuality() {
+    const slice = $('slice').value;
+    const type = $('type').value;
+    const groups = data.byType.filter(row => row.slice === slice && row.type === (type || null));
+    $('quality-table').innerHTML = groups.length ? table(
+        ['Площадка', 'Ссылок в XLSX', 'Доступно / записано', 'Оценено', 'Точность@5', 'Есть точный ответ', 'Unknown в оценке', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
+        groups.map(row => [
+            esc(row.platform), row.links,
+            row.observed ? row.available + ' / ' + row.observed + '<div class="meter" aria-hidden="true"><span style="width:'
+                + (100 * row.available / row.observed) + '%"></span></div>' : '—',
+            row.n, range(row.precision), range(row.success), row.unknownLabels,
+            row.short + ' / ' + row.empty, row.loadErrors + ' / ' + row.parseErrors,
+            row.unknownStatus + ' / ' + (row.total - row.observed), row.ads,
+        ])) : empty('Для выбранного типа в этом срезе нет запланированных сценариев.');
+    $('quality-note').textContent = groups.some(row => row.observed)
+        ? 'Пропущенные итоговые оценки в подтверждённых топ-5: '
+            + groups.reduce((sum, row) => sum + row.pendingLabels, 0) + '. Неподтверждённые места при статусе ok: '
+            + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '.'
+        : 'Для выбранных сценариев нет нормализованных наблюдений. Ссылки из XLSX показывают объём сбора.';
+    const compare = data.platformsCompared.filter(row => row.slice === slice);
+    $('platform-comparison').innerHTML = compare.length ? table(
+        ['Площадки', 'Общие доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
+        compare.map(row => [
+            esc(row.names[0]) + '<small>' + esc(row.names[1]) + '</small>', row.available, row.left.n,
+            pair(row, 'precision'), pair(row, 'success'),
+        ]), esc(slice) + ' срез · Все типы запросов') : empty('Сравнение площадок недоступно.');
+}
+$('slice').addEventListener('change', renderQuality);
+$('type').addEventListener('change', renderQuality);
+renderQuality();
+
+$('slice-comparison').innerHTML = table(
+    ['Площадка', 'Общие доступные', 'Оценены в обоих срезах', 'Точность@5', 'Есть точный ответ', 'Жаккар'],
+    data.slicesCompared.map(row => [esc(row.platform), row.available, row.left.n,
+        pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
+    'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.');
+
+$('mass-table').innerHTML = data.mass.length ? table(
+    ['Дата / площадка', 'Доступно / попыток', 'Средняя длина топ-5', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус', 'Доля повторов', 'Жаккар к предыдущей дате'],
+    data.mass.map(row => [esc(row.date) + '<small>' + esc(row.platform) + '</small>',
+        row.available + ' / ' + row.total, number(row.meanLength), row.short + ' / ' + row.empty,
+        row.loadErrors + ' / ' + row.parseErrors, row.unknownStatus,
+        percent(row.repeatRate) + '<small>выдач: ' + row.repeatN + '</small>',
+        overlap(row.overlap) + (row.previous ? '<small>' + esc(row.previous) + '</small>' : '')]))
+    : empty('Архив нормализованных наблюдений для массового сбора пока не загружен.');
+$('benchmark-table').innerHTML = data.benchmarks.length ? table(
+    ['Объём / операция', 'Время, с', 'Пиковая память, МиБ', 'Источник замера'],
+    data.benchmarks.map(row => [esc(row.scope), number(row.seconds, 3), number(row.peak_mib, 3), esc(row.source)]))
+    : empty('Замеры обработки одной даты, всего архива и обновления новым раундом пока не загружены.');
+
+const example = data.mismatches.find(row => row.scenario === 'S019' && /на дому/u.test(row.planned)
+    && !/на дому/u.test(row.observed));
+$('case').innerHTML = example
+    ? '<h3>В Профи.ру для S019 теряется «на дому»</h3><p>Плановый запрос — «' + esc(example.planned)
+        + '». В ' + example.count + ' сохранённых ссылках параметр <code>searchTerm</code> содержит «'
+        + esc(example.observed) + '». ' + link(example.url, 'Пример ссылки') + '.</p>'
+        + '<p><strong>Изменение.</strong> Применять явно указанное «на дому» как фильтр подтверждённого выезда в структурированных данных исполнителя.</p>'
+        + '<p><strong>Проверка.</strong> Повторить S019 и другие запросы с выездом на одной площадке с одинаковыми условиями, сравнить текущую выдачу с фильтром. Вслепую разметить обе версии и сравнить подтверждённую точность топ-5, долю сценариев с точным ответом и долю пустых выдач.</p>'
+        + '<p class="muted">Ссылки подтверждают расхождение параметра. Для оценки влияния на релевантность нужны журнал ввода и итоговая разметка карточек.</p>'
+    : empty('В загруженной таблице нет подтверждённого примера потери «на дому» в параметре запроса S019.');
+$('errors-table').innerHTML = data.errors.length ? table(
+    ['Сценарий', 'Площадка / срез', 'Место', 'Результат', 'Доказательство', 'Источник'],
+    data.errors.slice(0, 15).map(row => [esc(row.scenario), esc(row.platform) + '<small>' + esc(row.slice) + '</small>',
+        row.rank, row.verdict === 'possible' ? 'Возможно точный' : 'Нет точного совпадения',
+        esc(row.evidence || '—'), link(row.url, 'Карточка')]))
+    : empty('Для примеров ошибок нужна итоговая разметка карточек из подтверждённых органических позиций.');
+</script>
+</body>
+</html>
