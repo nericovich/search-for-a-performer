@@ -76,7 +76,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
         <nav aria-label="Разделы">
             <a id="coverage-link" href="#collection-coverage" hidden>Архив сбора</a>
             <a href="#quality">Качество</a><a href="#comparison">Сравнение</a>
-            <a href="#archive">Массовый сбор</a><a href="#evidence">Проблемный сценарий</a>
+            <a href="#archive">Архив по датам</a><a href="#evidence">Проблемный сценарий</a>
         </nav>
         <div class="hero">
             <div><p class="kicker">Санкт-Петербург · Ремонт стиральных машин</p><h1>Качество поиска исполнителей</h1></div>
@@ -114,13 +114,15 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
     </section>
     <section id="comparison">
         <div class="section-head"><div><h2>Сравнение</h2><p class="muted">Одинаковый вес каждого общего сценария</p></div></div>
+        <div class="panel" id="archive-comparison" hidden><h3>Покрытие площадок в первом срезе</h3><div class="table-wrap" id="archive-comparison-table"></div></div>
         <div class="panel"><h3>Площадки в выбранном срезе</h3><div class="table-wrap" id="platform-comparison"></div></div>
         <div class="panel"><h3>Первый и повторный срезы</h3><div class="table-wrap" id="slice-comparison"></div></div>
     </section>
     <section id="archive">
-        <div class="section-head"><h2>Массовый сбор</h2></div>
-        <div class="panel"><h3>Доступность и состав выдачи</h3><div id="mass-table" class="table-wrap"></div></div>
-        <div class="panel"><h3>Время и пиковая память</h3><div id="benchmark-table" class="table-wrap"></div></div>
+        <div class="section-head"><h2>Архив по датам</h2></div>
+        <div class="panel"><h3>Сохранённые данные по датам</h3><div id="archive-daily-table" class="table-wrap"></div></div>
+        <div class="panel" id="mass-panel"><h3>Доступность и состав выдачи</h3><div id="mass-table" class="table-wrap"></div></div>
+        <div class="panel" id="benchmark-panel"><h3>Время и пиковая память</h3><div id="benchmark-table" class="table-wrap"></div></div>
     </section>
     <section id="evidence">
         <div class="section-head"><h2>Проблемный сценарий</h2></div>
@@ -170,6 +172,14 @@ if (evidence) {
     $('archive-note').innerHTML = 'Дубли по ID исключены из подсчёта (' + evidence.repeated
         + '). За пределами плана осталось ' + evidence.outsidePlan + ' ID. '
         + '<a href="https://disk.yandex.ru/client/disk/Search_Quality_Archive">Архив на Яндекс Диске</a>';
+    const firstSlice = archiveRows.filter(row => row.slice === 'Первый');
+    $('archive-comparison').hidden = !firstSlice.length;
+    $('archive-comparison-table').innerHTML = table(
+        ['Площадка', 'Карточки', 'Снимки выдачи', 'Сценарии со снимком'],
+        firstSlice.map(row => [esc(row.platform), row.archiveCards, row.archiveSnapshots, row.archiveSnapshots + ' / 24']));
+    $('archive-daily-table').innerHTML = table(
+        ['Дата', 'Площадка', 'Карточки', 'Снимки выдачи', 'Сценарии'],
+        evidence.daily.map(row => [esc(row.date), esc(row.platform), row.cards, row.snapshots, row.scenarios]));
 }
 
 $('coverage-note').textContent = stats.n
@@ -259,10 +269,12 @@ $('mass-table').innerHTML = data.mass.length ? table(
         percent(row.repeatRate) + '<small>выдач: ' + row.repeatN + '</small>',
         overlap(row.overlap) + (row.previous ? '<small>' + esc(row.previous) + '</small>' : '')]))
     : empty('Архив нормализованных наблюдений для массового сбора пока не загружен.');
+$('mass-panel').hidden = !data.mass.length;
 $('benchmark-table').innerHTML = data.benchmarks.length ? table(
     ['Объём / операция', 'Время, с', 'Пиковая память, МиБ', 'Источник замера'],
     data.benchmarks.map(row => [esc(row.scope), number(row.seconds, 3), number(row.peak_mib, 3), esc(row.source)]))
     : empty('Замеры обработки одной даты, всего архива и обновления новым раундом пока не загружены.');
+$('benchmark-panel').hidden = !data.benchmarks.length;
 
 const example = data.mismatches.find(row => row.scenario === 'S019' && /на дому/u.test(row.planned)
     && !/на дому/u.test(row.observed));

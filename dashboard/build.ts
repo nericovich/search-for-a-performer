@@ -20,6 +20,8 @@ type Markup = {
 type ArchiveInventory = {
     archives: number; cardIds: string[]; snapshotKeys: [string, string, string][];
     dates: string[]; repeated: number; outsidePlan: number;
+    dailyCards: [string, string, string, string, string][];
+    dailySnapshots: [string, string, string, string][];
 };
 type Book = { scenarios: Scenario[]; markup: Markup[]; evidence?: ArchiveInventory | null };
 type Key = Pick<Markup, 'scenario' | 'slice' | 'platform'>;
@@ -326,6 +328,13 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
                 archives: book.evidence.archives, cards: book.evidence.cardIds.length,
                 snapshots: archivedSnapshots.size, dates: book.evidence.dates,
                 repeated: book.evidence.repeated, outsidePlan: book.evidence.outsidePlan,
+                daily: [...new Set(book.evidence.dailySnapshots.map(row => JSON.stringify([row[0], row[3]])))].map(value => {
+                    const [date, platform] = JSON.parse(value) as [string, string];
+                    const snapshots = book.evidence!.dailySnapshots.filter(row => row[0] === date && row[3] === platform);
+                    const cards = book.evidence!.dailyCards.filter(row => row[0] === date && row[3] === platform);
+                    return { date, platform, snapshots: snapshots.length, cards: cards.length,
+                        scenarios: new Set(snapshots.map(row => row[1])).size };
+                }).sort((a, b) => a.date.localeCompare(b.date) || a.platform.localeCompare(b.platform)),
             } : null,
             mismatches: [...mismatches.values()],
             totals: {

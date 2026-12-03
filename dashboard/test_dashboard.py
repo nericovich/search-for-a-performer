@@ -109,10 +109,16 @@ def main():
         _, data = build()
         prof = next(row for row in data["byType"]
                     if row["platform"] == a and row["slice"] == first and row["type"] is None)
-        assert data["evidence"] == {
+        assert {k: data["evidence"][k] for k in (
+            "archives", "cards", "snapshots", "dates", "repeated", "outsidePlan",
+        )} == {
             "archives": 2, "cards": 1, "snapshots": 1, "dates": ["2026-11-26"],
             "repeated": 1, "outsidePlan": 1,
         }
+        assert data["evidence"]["daily"] == [{
+            "date": "2026-11-26", "platform": "Профи.ру", "snapshots": 1,
+            "cards": 1, "scenarios": 1,
+        }]
         assert prof["archiveCards"] == 1 and prof["archiveSnapshots"] == 1
         assert prof["precision"] == [0.1, 0.2] and prof["success"] == [0.5, 0.5]
         assert prof["n"] == 2 and prof["short"] == 2 and prof["empty"] == 1

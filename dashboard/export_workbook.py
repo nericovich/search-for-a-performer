@@ -35,6 +35,7 @@ def inventory(paths, markup):
         for row in markup
     }
     cards, snapshots, dates, outside_plan = set(), set(), set(), set()
+    daily_cards, daily_snapshots = set(), set()
     archives = repeated = 0
 
     def scan(archive):
@@ -46,6 +47,8 @@ def inventory(paths, markup):
                 match = re.fullmatch(r"(.+)_([0-9]{8})_([0-9]{6})", path.stem)
                 if match and match[1] in snapshot_names:
                     snapshots.add(snapshot_names[match[1]])
+                    day = datetime.strptime(match[2], "%Y%m%d").date().isoformat()
+                    daily_snapshots.add((day, *snapshot_names[match[1]]))
             if path.parent.name != "cards" or path.suffix.lower() != ".json":
                 continue
             with archive.open(member) as stream:
@@ -58,7 +61,9 @@ def inventory(paths, markup):
                 continue
             repeated += int(row_id in cards)
             cards.add(row_id)
-            dates.add(datetime.fromisoformat(card["collected_at"].replace("Z", "+00:00")).date().isoformat())
+            day = datetime.fromisoformat(card["collected_at"].replace("Z", "+00:00")).date().isoformat()
+            dates.add(day)
+            daily_cards.add((day, plan[row_id]["scenario"], plan[row_id]["slice"], plan[row_id]["platform"], row_id))
 
     for path in paths:
         with ZipFile(path) as archive:
@@ -73,6 +78,7 @@ def inventory(paths, markup):
     return {
         "archives": archives, "cardIds": sorted(cards), "snapshotKeys": sorted(snapshots),
         "dates": sorted(dates), "repeated": repeated, "outsidePlan": len(outside_plan),
+        "dailyCards": sorted(daily_cards), "dailySnapshots": sorted(daily_snapshots),
     }
 
 
