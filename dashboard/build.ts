@@ -43,6 +43,8 @@ type Metrics = Key & {
 type Overlap = { scenario: string; platform: string; first: string; second: string;
     union_size: number; intersection_size: number };
 type Benchmark = { scope: string; seconds: number; peak_mib: number; source: string };
+type PilotSlot = Pick<Markup, 'id' | 'service' | 'condition' | 'evidence'>;
+type PilotReview = Key & { date: string; source: string; slots: PilotSlot[] };
 
 const key = (row: Key) => JSON.stringify([row.scenario, row.slice, row.platform]);
 const normalize = (value: unknown) => String(value ?? '').trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ');
@@ -115,7 +117,7 @@ function providerId(platform: string, card?: Card, row?: Markup) {
     return null;
 }
 
-function classify(row: Markup | undefined, scenario: Scenario) {
+function classify(row: PilotSlot | undefined, scenario: Scenario) {
     const service = normalize(row?.service);
     const needsCondition = Boolean(normalize(scenario.condition) && normalize(scenario.condition) !== 'без условия');
     const condition = needsCondition ? normalize(row?.condition) : 'да';
@@ -128,7 +130,7 @@ function classify(row: Markup | undefined, scenario: Scenario) {
     return { verdict: 'other', unknown };
 }
 
-function quality(rows: Metrics[]) {
+function quality(rows: Pick<Metrics, 'scored' | 'exact' | 'upper'>[]) {
     const scored = rows.filter(row => row.scored);
     return {
         n: scored.length,
@@ -340,6 +342,33 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
     }
 }
 
+function pilotReviews(book: Book, file?: string) {
+    if (!file) return [];
+    const items: PilotReview[] = JSON.parse(readFileSync(file, 'utf8'));
+    requireValue(Array.isArray(items), 'Пилотная разметка должна быть массивом выдач');
+    const scenarios = new Map(book.scenarios.map(row => [row.id, row]));
+    const markup = new Map(book.markup.map(row => [row.id, row]));
+    index(items, key, 'Пилотная разметка');
+    return items.map(review => {
+        const scenario = scenarios.get(review.scenario);
+        requireValue(scenario && dateOf(review.date) && review.source && Array.isArray(review.slots)
+            && review.slots.length === 5, `${review.scenario}: для пилота нужны пять карточек, дата и источник`);
+        index(review.slots, row => row.id, 'Карточки пилота');
+        const slots = review.slots.map(slot => {
+            const row = markup.get(slot.id);
+            requireValue(row && key(row) === key(review) && slot.evidence,
+                `${slot.id}: карточка пилота должна соответствовать плану и иметь основание оценки`);
+            const { verdict } = classify(slot, scenario);
+            requireValue(verdict, `${slot.id}: итог пилотной оценки отсутствует`);
+            return { ...slot, verdict };
+        });
+        const exact = slots.filter(row => row.verdict === 'exact').length;
+        const upper = slots.filter(row => row.verdict !== 'other').length;
+        return { ...review, slots, query: scenario.query, type: scenario.type,
+            ...quality([{ scored: 1, exact, upper }]) };
+    });
+}
+
 function benchmarks(file?: string): Benchmark[] {
     if (!file) return [];
     const items = JSON.parse(readFileSync(file, 'utf8'));
@@ -353,7 +382,7 @@ function main() {
     const { values } = parseArgs({ options: {
         workbook: { type: 'string' }, observations: { type: 'string' }, cards: { type: 'string' },
         archive: { type: 'string' }, benchmarks: { type: 'string' },
-        'evidence-zip': { type: 'string', multiple: true },
+        'evidence-zip': { type: 'string', multiple: true }, pilot: { type: 'string' },
         output: { type: 'string', default: 'dashboard-output/index.html' },
         python: { type: 'string', default: 'python3' },
     } });
@@ -362,8 +391,9 @@ function main() {
         fileURLToPath(new URL('./export_workbook.py', import.meta.url)),
         resolve(values.workbook), ...(values['evidence-zip'] ?? []).map(path => resolve(path)),
     ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-    const data = analyze(JSON.parse(exported), readJsonl(values.observations), readJsonl(values.cards), readJsonl(values.archive));
-    const safeJson = JSON.stringify({ ...data, benchmarks: benchmarks(values.benchmarks) }).replaceAll('<', '\\u003c');
+    const book: Book = JSON.parse(exported);
+    const data = analyze(book, readJsonl(values.observations), readJsonl(values.cards), readJsonl(values.archive));
+    const safeJson = JSON.stringify({ ...data, pilot: pilotReviews(book, values.pilot), benchmarks: benchmarks(values.benchmarks) }).replaceAll('<', '\\u003c');
     const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
     const target = resolve(values.output);
     mkdirSync(dirname(target), { recursive: true });

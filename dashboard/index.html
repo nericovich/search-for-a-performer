@@ -101,6 +101,12 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
                 <label>Тип запроса <select id="type"><option value="">Все типы</option></select></label>
             </div>
         </div>
+        <div class="panel evidence" id="pilot-panel" hidden>
+            <h3>Ручная проверка архивной выдачи</h3>
+            <p class="muted">Один просмотр архивных снимков и профилей. Пять карточек в видимом порядке без явной пометки рекламы. Результаты относятся к этим запросам.</p>
+            <div class="table-wrap" id="pilot-table" aria-live="polite"></div>
+            <div id="pilot-details"></div>
+        </div>
         <div class="panel">
             <div class="table-wrap" id="quality-table" tabindex="0" role="region" aria-label="Таблица качества поиска" aria-live="polite"></div>
             <p id="quality-note" class="empty"></p>
@@ -168,7 +174,7 @@ if (evidence) {
 
 $('coverage-note').textContent = stats.n
     ? 'Для ' + stats.n + ' из ' + stats.total + ' запланированных выдач доступны метрики по итоговой разметке.'
-    : evidence ? 'Карточки и снимки сверены с планом. Для оценки качества нужны итоговая разметка и журнал органических позиций.'
+    : data.pilot.length ? 'Проверили архивные выдачи вручную. Результаты по проверенным запросам доступны в разделе «Качество».'
         : 'Для оценки качества нужны итоговая разметка и журнал органических позиций.';
 const headline = evidence ? [
     [evidence.cards, 'Уникальные карточки по плану', evidence.dates.join(' · ')],
@@ -185,9 +191,24 @@ $('stats').innerHTML = headline.map(([value, name, note]) => '<div class="stat">
 for (const type of new Set(data.byType.flatMap(row => row.type ? [row.type] : []))) {
     $('type').add(new Option(type, type));
 }
+function renderPilot(slice, type) {
+    $('pilot-panel').hidden = !data.pilot.some(row => row.slice === slice);
+    const reviews = data.pilot.filter(row => row.slice === slice && (!type || row.type === type));
+    $('pilot-table').innerHTML = reviews.length ? table(
+        ['Сценарий', 'Площадка', 'Точность по 5 позициям', 'Есть точный ответ'],
+        reviews.map(row => [esc(row.scenario) + '<small>' + esc(row.query) + '</small>',
+            esc(row.platform), range(row.precision), row.success[0] ? 'Да' : row.success[1] ? 'Возможно' : 'Нет']))
+        : empty('Для выбранного типа запроса ручных оценок пока нет.');
+    $('pilot-details').innerHTML = reviews.map(row => '<details><summary>Основания оценок ' + esc(row.scenario)
+        + '</summary>' + table(['Позиция', 'Услуга', 'Условие', 'Основание'], row.slots.map((slot, i) => [
+            (i + 1) + '<small>' + esc(slot.id) + '</small>', esc(slot.service), esc(slot.condition ?? '—'), esc(slot.evidence),
+        ])) + '<p class="muted">Снимок от ' + esc(row.date) + '. ' + esc(row.source) + '</p></details>').join('');
+}
+
 function renderQuality() {
     const slice = $('slice').value;
     const type = $('type').value;
+    renderPilot(slice, type);
     const groups = data.byType.filter(row => row.slice === slice && row.type === (type || null));
     const hasObservations = groups.some(row => row.observed);
     $('quality-table').hidden = !hasObservations;
@@ -209,7 +230,7 @@ function renderQuality() {
             + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '. Расхождения фактического ввода с планом: '
             + groups.reduce((sum, row) => sum + row.queryMismatches, 0) + '.'
         : groups.length
-            ? 'В этом срезе для выбранного типа запросов пока нет нормализованного журнала. Точность топ-5 и доля точных ответов недоступны.'
+            ? 'Для общего расчёта по этому срезу ожидаются итоговая разметка и нормализованный журнал команды.'
             : 'Для выбранного типа запросов в этом срезе нет запланированных сценариев.';
     const compare = data.platformsCompared.filter(row => row.slice === slice);
     $('platform-comparison').innerHTML = compare.some(row => row.available || row.excluded) ? table(
