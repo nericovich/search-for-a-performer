@@ -1,7 +1,12 @@
 """Read the team's workbook without changing formulas or source cells."""
+from datetime import datetime
 import json
+from pathlib import PurePosixPath
 import re
 import sys
+from shutil import copyfileobj
+from tempfile import TemporaryFile
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 
@@ -21,6 +26,56 @@ def records(workbook, sheet, key, fields):
         yield {name: row[i] for name, i in columns.items()}
 
 
+def inventory(paths, markup):
+    """Count saved evidence by plan key, independently of rank and relevance."""
+    plan = {row["id"]: row for row in markup}
+    snapshot_names = {
+        "_".join((row["scenario"], row["slice"], row["platform"])).replace(" ", "_"):
+        (row["scenario"], row["slice"], row["platform"])
+        for row in markup
+    }
+    cards, snapshots, dates, outside_plan = set(), set(), set(), set()
+    archives = repeated = 0
+
+    def scan(archive):
+        nonlocal archives, repeated
+        archives += 1
+        for member in archive.infolist():
+            path = PurePosixPath(member.filename)
+            if path.parent.name == "serp" and path.suffix.lower() == ".png" and member.file_size:
+                match = re.fullmatch(r"(.+)_([0-9]{8})_([0-9]{6})", path.stem)
+                if match and match[1] in snapshot_names:
+                    snapshots.add(snapshot_names[match[1]])
+            if path.parent.name != "cards" or path.suffix.lower() != ".json":
+                continue
+            with archive.open(member) as stream:
+                card = json.load(stream)
+            row_id = card.get("row_id")
+            if row_id != path.stem:
+                raise ValueError(f"{member.filename}: row_id должен совпадать с именем файла")
+            if row_id not in plan:
+                outside_plan.add(row_id)
+                continue
+            repeated += int(row_id in cards)
+            cards.add(row_id)
+            dates.add(datetime.fromisoformat(card["collected_at"].replace("Z", "+00:00")).date().isoformat())
+
+    for path in paths:
+        with ZipFile(path) as archive:
+            batches = [item for item in archive.infolist() if item.filename.lower().endswith(".zip")]
+            if not batches:
+                scan(archive)
+            for batch in batches:
+                with archive.open(batch) as source, TemporaryFile() as staging:
+                    copyfileobj(source, staging)
+                    with ZipFile(staging) as nested:
+                        scan(nested)
+    return {
+        "archives": archives, "cardIds": sorted(cards), "snapshotKeys": sorted(snapshots),
+        "dates": sorted(dates), "repeated": repeated, "outsidePlan": len(outside_plan),
+    }
+
+
 def main():
     workbook = load_workbook(sys.argv[1], read_only=True, data_only=True)
     try:
@@ -32,7 +87,9 @@ def main():
             "url": "URL карточки", "date": "Дата сбора", "service": "Услуга итог",
             "condition": "Условие итог", "evidence": "Доказательство / заметка",
         }) if re.fullmatch(r"S\d+", str(item["scenario"]))]
-        json.dump({"scenarios": scenarios, "markup": markup}, sys.stdout, ensure_ascii=False, default=str)
+        evidence = inventory(sys.argv[2:], markup) if len(sys.argv) > 2 else None
+        json.dump({"scenarios": scenarios, "markup": markup, "evidence": evidence},
+                  sys.stdout, ensure_ascii=False, default=str)
     finally:
         workbook.close()
 

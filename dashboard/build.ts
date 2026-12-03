@@ -17,7 +17,11 @@ type Markup = {
     url: string | null; date: string | null; service: string | number | null;
     condition: string | null; evidence: string | null;
 };
-type Book = { scenarios: Scenario[]; markup: Markup[] };
+type ArchiveInventory = {
+    archives: number; cardIds: string[]; snapshotKeys: [string, string, string][];
+    dates: string[]; repeated: number; outsidePlan: number;
+};
+type Book = { scenarios: Scenario[]; markup: Markup[]; evidence?: ArchiveInventory | null };
 type Key = Pick<Markup, 'scenario' | 'slice' | 'platform'>;
 type Slot = { state: 'filled' | 'empty' | 'unknown'; row_id?: string | null };
 type Observation = {
@@ -172,6 +176,12 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
         const id = key(row);
         linksByObservation.set(id, (linksByObservation.get(id) ?? 0) + 1);
     }
+    const archivedByObservation = new Map<string, number>();
+    for (const id of book.evidence?.cardIds ?? []) {
+        const observation = key(markup.get(id)!);
+        archivedByObservation.set(observation, (archivedByObservation.get(observation) ?? 0) + 1);
+    }
+    const archivedSnapshots = new Set((book.evidence?.snapshotKeys ?? []).map(row => JSON.stringify(row)));
     const platforms = [...new Set(book.markup.map(row => row.platform))];
     const types = [...new Set(book.markup.map(row => scenarios.get(row.scenario)?.type))];
     requireValue(plan.size && !types.includes(undefined), 'План разметки пуст или содержит неизвестные сценарии');
@@ -265,7 +275,9 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
             const group = rows.filter(row => row.slice === slice && row.platform === platform &&
                 (!type || scenarios.get(row.scenario)?.type === type));
             const links = group.reduce((count, row) => count + (linksByObservation.get(key(row)) ?? 0), 0);
-            return group.length ? [{ slice, platform, type, links, ...summarize(group) }] : [];
+            const archiveCards = group.reduce((count, row) => count + (archivedByObservation.get(key(row)) ?? 0), 0);
+            const archiveSnapshots = group.filter(row => archivedSnapshots.has(key(row))).length;
+            return group.length ? [{ slice, platform, type, links, archiveCards, archiveSnapshots, ...summarize(group) }] : [];
         })));
         const mismatches = new Map<string, { scenario: string; planned: string; observed: string; count: number; url: string }>();
         for (const row of sourceRows.filter(row => row.platform === 'Профи.ру')) {
@@ -308,6 +320,11 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
 
         return {
             byType, platformsCompared, slicesCompared, mass, errors,
+            evidence: book.evidence ? {
+                archives: book.evidence.archives, cards: book.evidence.cardIds.length,
+                snapshots: archivedSnapshots.size, dates: book.evidence.dates,
+                repeated: book.evidence.repeated, outsidePlan: book.evidence.outsidePlan,
+            } : null,
             mismatches: [...mismatches.values()],
             totals: {
                 ...summarize(rows), scenarios: scenarios.size, sourceRows: sourceRows.length,
@@ -336,13 +353,14 @@ function main() {
     const { values } = parseArgs({ options: {
         workbook: { type: 'string' }, observations: { type: 'string' }, cards: { type: 'string' },
         archive: { type: 'string' }, benchmarks: { type: 'string' },
+        'evidence-zip': { type: 'string', multiple: true },
         output: { type: 'string', default: 'dashboard-output/index.html' },
         python: { type: 'string', default: 'python3' },
     } });
     requireValue(values.workbook, 'Укажите --workbook с командной таблицей XLSX');
     const exported = execFileSync(values.python, [
         fileURLToPath(new URL('./export_workbook.py', import.meta.url)),
-        resolve(values.workbook),
+        resolve(values.workbook), ...(values['evidence-zip'] ?? []).map(path => resolve(path)),
     ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     const data = analyze(JSON.parse(exported), readJsonl(values.observations), readJsonl(values.cards), readJsonl(values.archive));
     const safeJson = JSON.stringify({ ...data, benchmarks: benchmarks(values.benchmarks) }).replaceAll('<', '\\u003c');

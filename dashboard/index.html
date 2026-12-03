@@ -93,6 +93,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
             </div>
         </div>
         <div class="panel">
+            <p class="muted" id="archive-note" hidden></p>
             <div class="table-wrap" id="quality-table" tabindex="0" role="region" aria-label="Таблица качества поиска" aria-live="polite"></div>
             <p id="quality-note" class="empty"></p>
         </div>
@@ -142,13 +143,22 @@ const comparableCount = row => row.available + (row.excluded ? '<small>Искл�
 const overlap = row => row.n ? number(row.value, 3) + '<small>пар: ' + row.n + '</small>' : '—';
 const link = (url, label) => url ? '<a href="' + esc(url) + '">' + esc(label) + '</a>' : '—';
 const stats = data.totals;
+const evidence = data.evidence;
+if (evidence) {
+    $('archive-note').hidden = false;
+    $('archive-note').innerHTML = 'Снимков выдачи по плану — ' + evidence.snapshots + '. '
+        + 'Повторных записей по ID: ' + evidence.repeated + '. ID вне актуального плана: ' + evidence.outsidePlan + '. '
+        + '<a href="https://disk.yandex.ru/client/disk/Search_Quality_Archive">Архив на Яндекс Диске</a>';
+}
 
 $('coverage-note').textContent = stats.n
     ? 'Для ' + stats.n + ' из ' + stats.total + ' запланированных выдач доступны метрики по итоговой разметке.'
-    : 'В текущей выгрузке пока нет выдач с подтверждённым органическим порядком и полной итоговой разметкой.';
+    : evidence ? 'Снимки и карточки загружены. Для расчёта релевантности нужны подтверждённые органические позиции и итоговые оценки.'
+        : 'В текущей выгрузке пока нет выдач с подтверждённым органическим порядком и полной итоговой разметкой.';
 $('stats').innerHTML = [
-    [stats.sourceRows, 'Позиций с URL карточки', stats.dates.join(', ')],
-    [stats.finalized + ' / ' + stats.sourceRows, 'Позиций с итоговой оценкой', ''],
+    evidence ? [evidence.cards, 'Карточек в архиве по плану', evidence.dates.join(', ')]
+        : [stats.sourceRows, 'Позиций с URL карточки', stats.dates.join(', ')],
+    [stats.finalized + ' / ' + stats.sourceRows, 'Итоговых оценок среди ссылок XLSX', ''],
     [stats.confirmed + ' / ' + stats.total, 'Подтверждённых топ-5 по плану', ''],
     [range(stats.precision), 'Точность топ-5', 'Оценённых выдач: ' + stats.n],
 ].map(([value, name, note]) => '<div class="stat"><strong>' + esc(value) + '</strong><span>' + esc(name)
@@ -162,21 +172,23 @@ function renderQuality() {
     const type = $('type').value;
     const groups = data.byType.filter(row => row.slice === slice && row.type === (type || null));
     $('quality-table').innerHTML = groups.length ? table(
-        ['Площадка', 'Ссылок в XLSX', 'Доступно / записано', 'Оценено', 'Точность@5', 'Есть точный ответ', 'Unknown в оценке', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
+        ['Площадка', 'Ссылок в XLSX', ...(evidence ? ['Карточек / снимков в архиве'] : []), 'Доступно / записано', 'Оценено', 'Точность@5', 'Есть точный ответ', 'Unknown в оценке', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
         groups.map(row => [
             esc(row.platform), row.links,
+            ...(evidence ? [row.archiveCards + ' / ' + row.archiveSnapshots] : []),
             row.observed ? row.available + ' / ' + row.observed + '<div class="meter" aria-hidden="true"><span style="width:'
                 + (100 * row.available / row.observed) + '%"></span></div>' : '—',
-            row.n, range(row.precision), range(row.success), row.unknownLabels,
-            row.short + ' / ' + row.empty, row.loadErrors + ' / ' + row.parseErrors,
-            row.unknownStatus + ' / ' + (row.total - row.observed), row.ads,
+            row.n, range(row.precision), range(row.success), row.observed ? row.unknownLabels : '—',
+            row.observed ? row.short + ' / ' + row.empty : '—',
+            row.observed ? row.loadErrors + ' / ' + row.parseErrors : '—',
+            (row.observed ? row.unknownStatus : '—') + ' / ' + (row.total - row.observed), row.observed ? row.ads : '—',
         ])) : empty('Для выбранного типа в этом срезе нет запланированных сценариев.');
     $('quality-note').textContent = groups.some(row => row.observed)
         ? 'Пропущенные итоговые оценки в подтверждённых топ-5: '
             + groups.reduce((sum, row) => sum + row.pendingLabels, 0) + '. Неподтверждённые места при статусе ok: '
             + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '. Расхождения фактического ввода с планом: '
             + groups.reduce((sum, row) => sum + row.queryMismatches, 0) + '.'
-        : 'Для выбранных сценариев нет нормализованных наблюдений. Ссылки из XLSX показывают объём сбора.';
+        : 'Для выбранных сценариев нет нормализованного журнала. По снимкам и ссылкам отдельно учитывается покрытие сбора.';
     const compare = data.platformsCompared.filter(row => row.slice === slice);
     $('platform-comparison').innerHTML = compare.length ? table(
         ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],

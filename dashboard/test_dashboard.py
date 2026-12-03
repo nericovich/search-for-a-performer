@@ -1,10 +1,12 @@
 """Integration test for the XLSX/JSONL to HTML workflow."""
 import json
+from io import BytesIO
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 from openpyxl import Workbook
 
@@ -79,6 +81,16 @@ def main():
         jsonl(root / "observations.jsonl", observations)
         jsonl(root / "cards.jsonl", cards)
         jsonl(root / "archive.jsonl", archive)
+        batch = BytesIO()
+        with ZipFile(batch, "w") as archive_zip:
+            for card_id in ("r1", "outside"):
+                archive_zip.writestr(f"batch/cards/{card_id}.json", json.dumps({
+                    "row_id": card_id, "collected_at": "2026-11-26T17:00:00+03:00",
+                }))
+            archive_zip.writestr("batch/serp/S001_Первый_Профи.ру_20261126_170000.png", b"fixture")
+        with ZipFile(root / "evidence.zip", "w") as bundle:
+            bundle.writestr("archive/one.zip", batch.getvalue())
+            bundle.writestr("archive/two.zip", batch.getvalue())
         (root / "benchmarks.json").write_text(json.dumps([
             {"scope": "Одна дата", "seconds": 0.25, "peak_mib": 8, "source": "Контрольный пример"},
         ]), encoding="utf-8")
@@ -86,7 +98,7 @@ def main():
             "node", str(DASHBOARD / "build.ts"), "--python", sys.executable,
             "--workbook", "test.xlsx", "--observations", "observations.jsonl",
             "--cards", "cards.jsonl", "--archive", "archive.jsonl",
-            "--benchmarks", "benchmarks.json", "--output", "index.html",
+            "--benchmarks", "benchmarks.json", "--evidence-zip", "evidence.zip", "--output", "index.html",
         ]
         def build():
             subprocess.run(command, cwd=root, check=True, capture_output=True)
@@ -97,6 +109,11 @@ def main():
         _, data = build()
         prof = next(row for row in data["byType"]
                     if row["platform"] == a and row["slice"] == first and row["type"] is None)
+        assert data["evidence"] == {
+            "archives": 2, "cards": 1, "snapshots": 1, "dates": ["2026-11-26"],
+            "repeated": 1, "outsidePlan": 1,
+        }
+        assert prof["archiveCards"] == 1 and prof["archiveSnapshots"] == 1
         assert prof["precision"] == [0.1, 0.2] and prof["success"] == [0.5, 0.5]
         assert prof["n"] == 2 and prof["short"] == 2 and prof["empty"] == 1
         assert prof["unknownLabels"] == 2 and prof["pendingLabels"] == 1
