@@ -116,7 +116,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
         <details open>
             <summary>Как рассчитаны показатели</summary>
             <p>Точный ответ требует оценки услуги 2 и подтверждения заданного условия. Верхняя граница допускает явно размеченное <code>unknown</code>, когда остальные оценки не исключают совпадение. Пустое место входит в знаменатель 5. Выдачи с неподтверждённым органическим порядком или отсутствующими итоговыми оценками исключаются из расчёта релевантности. Подтверждённая пустая выдача даёт 0%.</p>
-            <p>В сравнении площадок и срезов показаны общие доступные сценарии и подмножество с готовой оценкой на обеих сторонах. Жаккар считается для полных наборов стабильных ID с непустым объединением. Для Авито используется ID продавца. Повтором считается лишний показ уже учтённого исполнителя в той же органической выдаче. Средняя длина относится к подтверждённому топ-5.</p>
+            <p>В сравнении остаются общие доступные сценарии без зафиксированных различий в условиях. Учитываются фактический ввод, город и, внутри одной площадки, фильтры. Пропущенные поля журнала не подтверждают совпадение условий. Жаккар считается для полных наборов стабильных ID с непустым объединением. Для Авито используется ID продавца. Повтором считается лишний показ уже учтённого исполнителя в той же органической выдаче. Средняя длина относится к подтверждённому топ-5.</p>
         </details>
         <details>
             <summary>Источники</summary>
@@ -138,6 +138,7 @@ const number = (value, digits = 1) => value === null ? '—' : value.toLocaleStr
 const percent = value => value === null ? '—' : number(value * 100) + '%';
 const range = ([low, high]) => low === high ? percent(low) : percent(low) + ' – ' + percent(high);
 const pair = (row, metric) => range(row.left[metric]) + '<small>' + range(row.right[metric]) + '</small>';
+const comparableCount = row => row.available + (row.excluded ? '<small>Исключено: ' + row.excluded + '</small>' : '');
 const overlap = row => row.n ? number(row.value, 3) + '<small>пар: ' + row.n + '</small>' : '—';
 const link = (url, label) => url ? '<a href="' + esc(url) + '">' + esc(label) + '</a>' : '—';
 const stats = data.totals;
@@ -173,13 +174,14 @@ function renderQuality() {
     $('quality-note').textContent = groups.some(row => row.observed)
         ? 'Пропущенные итоговые оценки в подтверждённых топ-5: '
             + groups.reduce((sum, row) => sum + row.pendingLabels, 0) + '. Неподтверждённые места при статусе ok: '
-            + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '.'
+            + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '. Расхождения фактического ввода с планом: '
+            + groups.reduce((sum, row) => sum + row.queryMismatches, 0) + '.'
         : 'Для выбранных сценариев нет нормализованных наблюдений. Ссылки из XLSX показывают объём сбора.';
     const compare = data.platformsCompared.filter(row => row.slice === slice);
     $('platform-comparison').innerHTML = compare.length ? table(
-        ['Площадки', 'Общие доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
+        ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
         compare.map(row => [
-            esc(row.names[0]) + '<small>' + esc(row.names[1]) + '</small>', row.available, row.left.n,
+            esc(row.names[0]) + '<small>' + esc(row.names[1]) + '</small>', comparableCount(row), row.left.n,
             pair(row, 'precision'), pair(row, 'success'),
         ]), esc(slice) + ' срез · Все типы запросов') : empty('Сравнение площадок недоступно.');
 }
@@ -188,8 +190,8 @@ $('type').addEventListener('change', renderQuality);
 renderQuality();
 
 $('slice-comparison').innerHTML = table(
-    ['Площадка', 'Общие доступные', 'Оценены в обоих срезах', 'Точность@5', 'Есть точный ответ', 'Жаккар'],
-    data.slicesCompared.map(row => [esc(row.platform), row.available, row.left.n,
+    ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Есть точный ответ', 'Жаккар'],
+    data.slicesCompared.map(row => [esc(row.platform), comparableCount(row), row.left.n,
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
     'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.');
 

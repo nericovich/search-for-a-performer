@@ -23,6 +23,7 @@ type Slot = { state: 'filled' | 'empty' | 'unknown'; row_id?: string | null };
 type Observation = {
     scenario_id: string; slice: string; platform: string; collection_id: string;
     collected_at?: string | null; status: string; organic_top5: Slot[]; ads?: unknown[];
+    entered_query?: string | null; city?: string | null; filters?: Record<string, unknown> | null;
 };
 type Card = {
     row_id: string; platform?: string; url?: string; profile_id?: string | null;
@@ -30,6 +31,7 @@ type Card = {
 };
 type Metrics = Key & {
     status: string; date: string | null; ads: number;
+    query_mismatch: number; city: string | null; search_filters: string | null;
     filled: number; unknown_slots: number; unlabelled: number; unknown_labels: number;
     exact: number; upper: number; identified: number; unique_providers: number;
     available: number; confirmed: number; scored: number;
@@ -42,6 +44,21 @@ const key = (row: Key) => JSON.stringify([row.scenario, row.slice, row.platform]
 const normalize = (value: unknown) => String(value ?? '').trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ');
 const average = (values: number[]) => values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null;
 const dateOf = (value?: string | null) => value?.match(/^\d{4}-\d{2}-\d{2}(?=$|T| )/)?.[0] ?? null;
+
+function filterSignature(filters?: Record<string, unknown> | null) {
+    if (!filters) return null;
+    return JSON.stringify(filters, (_key, value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+    });
+}
+
+function comparable(left: Metrics, right: Metrics) {
+    return !left.query_mismatch && !right.query_mismatch
+        && (!left.city || !right.city || left.city === right.city)
+        && (left.platform !== right.platform || left.search_filters === null || right.search_filters === null
+            || left.search_filters === right.search_filters);
+}
 
 function requireValue(condition: unknown, message: string): asserts condition {
     if (!condition) throw new Error(message);
@@ -132,6 +149,7 @@ function summarize(rows: Metrics[]) {
         unknownSlots: rows.filter(row => row.status === 'ok').reduce((sum, row) => sum + row.unknown_slots, 0),
         pendingLabels: confirmed.reduce((sum, row) => sum + row.unlabelled, 0),
         ads: rows.reduce((sum, row) => sum + row.ads, 0),
+        queryMismatches: rows.filter(row => row.query_mismatch).length,
         meanLength: average(confirmed.map(row => row.filled)),
         repeatRate: average(withProviders.map(row => (row.filled - row.unique_providers) / row.filled)),
         repeatN: withProviders.length,
@@ -161,7 +179,7 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
     const db = new DatabaseSync(':memory:');
     try {
         db.exec(readFileSync(new URL('./metrics.sql', import.meta.url), 'utf8'));
-        const addObservation = db.prepare('INSERT INTO observation VALUES (?, ?, ?, ?, ?, ?)');
+        const addObservation = db.prepare('INSERT INTO observation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         const addSlot = db.prepare('INSERT INTO slot VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         const errors: { scenario: string; slice: string; platform: string; rank: number;
             verdict: string; url: string | null; evidence: string | null }[] = [];
@@ -177,8 +195,11 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
                 requireValue(observation.status !== 'load_error' || source.every(slot => slot.state === 'unknown'),
                     `${observation.collection_id}: позиции при ошибке загрузки должны быть неизвестны`);
             }
+            const entered = normalize(observation?.entered_query);
+            const queryMismatch = entered !== '' && entered !== normalize(scenarios.get(scenario)!.query);
             addObservation.run(scenario, slice, platform, observation?.status ?? 'missing',
-                dateOf(observation?.collected_at), observation?.ads?.length ?? 0);
+                dateOf(observation?.collected_at), observation?.ads?.length ?? 0,
+                Number(queryMismatch), normalize(observation?.city) || null, filterSignature(observation?.filters));
             for (let i = 0; i < 5; i++) {
                 const slot = source?.[i];
                 const id = slot?.state === 'filled' ? slot.row_id : null;
@@ -190,20 +211,27 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
                     ? classify(mark, scenarios.get(scenario)!) : { verdict: null, unknown: 0 };
                 addSlot.run(scenario, slice, platform, i + 1, slot?.state ?? 'unknown', verdict,
                     unknown, providerId(platform, card, score ? mark : undefined));
-                if (verdict && verdict !== 'exact' && mark && ['ok', 'empty'].includes(observation!.status)) {
+                if (!queryMismatch && verdict && verdict !== 'exact' && mark && observation?.status === 'ok') {
                     errors.push({ scenario, slice, platform, rank: i + 1, verdict,
                         url: httpUrl(mark.url ?? card?.url)?.href ?? null, evidence: mark.evidence });
                 }
             }
         };
         const queryMetrics = () => db.prepare('SELECT * FROM observation_metrics ORDER BY platform, slice, scenario').all() as Metrics[];
-        const queryOverlap = () => db.prepare('SELECT * FROM provider_overlap').all() as Overlap[];
+        const queryOverlap = (rows: Metrics[]) => {
+            const byKey = new Map(rows.map(row => [key(row), row]));
+            const pairs = db.prepare('SELECT * FROM provider_overlap').all() as Overlap[];
+            return pairs.filter(row => comparable(
+                byKey.get(key({ ...row, slice: row.first }))!,
+                byKey.get(key({ ...row, slice: row.second }))!,
+            ));
+        };
         index(observations, row => row.collection_id, 'Журнал');
         const supplied = index(observations, row => key({ ...row, scenario: row.scenario_id }), 'Срез');
         for (const id of supplied.keys()) requireValue(plan.has(id), `Наблюдение вне плана: ${id}`);
         for (const [id, row] of plan) useObservation(row, supplied.get(id));
         const rows = queryMetrics();
-        const overlap = queryOverlap();
+        const overlap = queryOverlap(rows);
         const slices = [first, second];
         const makePair = (left: Metrics[], right: Metrics[]) => {
             const byScenario = new Map(right.map(row => [row.scenario, row]));
@@ -211,9 +239,11 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
                 const pair = byScenario.get(row.scenario);
                 return row.available && pair?.available ? [{ left: row, right: pair }] : [];
             });
-            const scored = shared.filter(pair => pair.left.scored && pair.right.scored);
+            const eligible = shared.filter(pair => comparable(pair.left, pair.right));
+            const scored = eligible.filter(pair => pair.left.scored && pair.right.scored);
             return {
-                available: shared.length, left: quality(scored.map(pair => pair.left)),
+                available: eligible.length, excluded: shared.length - eligible.length,
+                left: quality(scored.map(pair => pair.left)),
                 right: quality(scored.map(pair => pair.right)),
             };
         };
@@ -262,7 +292,7 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
             useObservation({ scenario: entry.scenario_id, platform: entry.platform, slice: date }, entry, false);
         }
         const massRows = queryMetrics();
-        const massOverlap = queryOverlap();
+        const massOverlap = queryOverlap(massRows);
         const mass = [...new Set(massRows.map(row => row.platform))].flatMap(platform => {
             const rows = massRows.filter(row => row.platform === platform);
             const dates = [...new Set(rows.map(row => row.slice))].sort();

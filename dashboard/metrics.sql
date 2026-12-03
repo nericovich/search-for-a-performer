@@ -1,6 +1,8 @@
 CREATE TABLE observation (
     scenario TEXT NOT NULL, slice TEXT NOT NULL, platform TEXT NOT NULL,
     status TEXT NOT NULL, date TEXT, ads INTEGER NOT NULL,
+    query_mismatch INTEGER NOT NULL CHECK (query_mismatch IN (0, 1)),
+    city TEXT, search_filters TEXT,
     PRIMARY KEY (scenario, slice, platform)
 ) STRICT;
 
@@ -33,7 +35,7 @@ SELECT observation.*,
        identified, unique_providers,
        status IN ('ok', 'empty') AS available,
        status IN ('ok', 'empty') AND unknown_slots = 0 AS confirmed,
-       status IN ('ok', 'empty') AND unknown_slots = 0 AND unlabelled = 0 AS scored
+       status IN ('ok', 'empty') AND unknown_slots = 0 AND unlabelled = 0 AND query_mismatch = 0 AS scored
 FROM observation JOIN slot_counts USING (scenario, slice, platform);
 
 CREATE VIEW provider_overlap AS

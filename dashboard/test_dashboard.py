@@ -65,6 +65,10 @@ def main():
         observation("S002", b, first, status="load_error"),
         observation("S003", a, first, ["r6"]),
     ]
+    observations[0].update(entered_query=" РЕМОНТ   НА ДОМУ ", city="Санкт-Петербург",
+                           filters={"mode": {"district": "Центр", "mobile": True}})
+    observations[1].update(city="санкт-петербург",
+                           filters={"mode": {"mobile": True, "district": "Центр"}})
     archive = [
         observations[0], observations[1], observations[3],
         observation("S002", a, second, status="parse_error", date="2026-12-03"),
@@ -84,10 +88,13 @@ def main():
             "--cards", "cards.jsonl", "--archive", "archive.jsonl",
             "--benchmarks", "benchmarks.json", "--output", "index.html",
         ]
-        subprocess.run(command, cwd=root, check=True, capture_output=True)
-        html = (root / "index.html").read_text(encoding="utf-8")
-        assert "</script><script>unexpected()" not in html
-        data = json.loads(re.search(r"^const data = (.*);$", html, re.MULTILINE)[1])
+        def build():
+            subprocess.run(command, cwd=root, check=True, capture_output=True)
+            html = (root / "index.html").read_text(encoding="utf-8")
+            assert "</script><script>unexpected()" not in html
+            return html, json.loads(re.search(r"^const data = (.*);$", html, re.MULTILINE)[1])
+
+        _, data = build()
         prof = next(row for row in data["byType"]
                     if row["platform"] == a and row["slice"] == first and row["type"] is None)
         assert prof["precision"] == [0.1, 0.2] and prof["success"] == [0.5, 0.5]
@@ -104,6 +111,37 @@ def main():
         assert latest["available"] == 1 and latest["parseErrors"] == 1
         assert latest["overlap"] == {"value": 0.5, "n": 1}
         assert data["benchmarks"][0]["peak_mib"] == 8
+
+        # A known query mismatch affects relevance and paired comparisons, not availability.
+        changed_query = {**observations[2], "entered_query": "ремонт"}
+        changed_filters = {**observations[1], "filters": {"mode": {"mobile": False, "district": "Центр"}}}
+        jsonl(root / "observations.jsonl", [observations[0], changed_filters, changed_query, *observations[3:]])
+        jsonl(root / "archive.jsonl", [archive[0], changed_filters, *archive[2:]])
+        _, data = build()
+        avito = next(row for row in data["byType"]
+                     if row["platform"] == b and row["slice"] == first and row["type"] is None)
+        assert avito["available"] == 1 and avito["queryMismatches"] == 1 and avito["n"] == 0
+        platform = next(row for row in data["platformsCompared"] if row["slice"] == first)
+        assert platform["available"] == 0 and platform["excluded"] == 1
+        repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
+        assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
+        assert data["mass"][1]["available"] == 1 and data["mass"][1]["overlap"]["n"] == 0
+
+        # A different recorded city invalidates the pair even when the query matches.
+        changed_city = {**observations[1], "city": "Москва"}
+        jsonl(root / "observations.jsonl", [observations[0], changed_city, *observations[2:]])
+        _, data = build()
+        repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
+        assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
+
+        # Only unknown-based matches remain possible; the scenario-level bounds diverge.
+        markup.cell(row=2, column=8, value="unknown")
+        book.save(root / "test.xlsx")
+        jsonl(root / "observations.jsonl", observations)
+        html, data = build()
+        prof = next(row for row in data["byType"]
+                    if row["platform"] == a and row["slice"] == first and row["type"] is None)
+        assert prof["precision"] == [0, 0.2] and prof["success"] == [0, 0.5]
 
         jsonl(root / "observations.jsonl", [*observations, observations[0]])
         failed = subprocess.run(command, cwd=root, capture_output=True, text=True)
