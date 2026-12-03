@@ -25,6 +25,7 @@ h3 { font-size: 1.13rem; }
 .hero-note { padding-left: 20px; border-left: 2px solid #55c5b7; color: #d5e5ea; line-height: 1.5; }
 main { position: relative; margin-top: -25px !important; padding-bottom: 48px; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stats.has-archive { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .stat, .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; }
 .stat { padding: 18px; }
 .stat strong { display: block; font-size: clamp(1.6rem, 4vw, 2.45rem); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
@@ -73,6 +74,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
 <header>
     <div class="wrap">
         <nav aria-label="Разделы">
+            <a id="coverage-link" href="#collection-coverage" hidden>Архив сбора</a>
             <a href="#quality">Качество</a><a href="#comparison">Сравнение</a>
             <a href="#archive">Массовый сбор</a><a href="#evidence">Проблемный сценарий</a>
         </nav>
@@ -84,6 +86,13 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
 </header>
 <main class="wrap">
     <div class="stats" id="stats"></div>
+    <section id="collection-coverage" hidden>
+        <div class="section-head"><h2>Архив сбора по площадкам</h2></div>
+        <div class="panel">
+            <div class="table-wrap" id="coverage-table"></div>
+            <p class="muted" id="archive-note"></p>
+        </div>
+    </section>
     <section id="quality">
         <div class="section-head">
             <div><h2>Качество топ-5</h2><p class="muted">По площадкам и типам запросов</p></div>
@@ -93,7 +102,6 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
             </div>
         </div>
         <div class="panel">
-            <p class="muted" id="archive-note" hidden></p>
             <div class="table-wrap" id="quality-table" tabindex="0" role="region" aria-label="Таблица качества поиска" aria-live="polite"></div>
             <p id="quality-note" class="empty"></p>
         </div>
@@ -145,24 +153,34 @@ const link = (url, label) => url ? '<a href="' + esc(url) + '">' + esc(label) + 
 const stats = data.totals;
 const evidence = data.evidence;
 if (evidence) {
-    $('archive-note').hidden = false;
-    $('archive-note').innerHTML = 'Снимков выдачи по плану — ' + evidence.snapshots + '. '
-        + 'Повторных записей по ID: ' + evidence.repeated + '. ID вне актуального плана: ' + evidence.outsidePlan + '. '
+    $('coverage-link').hidden = false;
+    $('collection-coverage').hidden = false;
+    $('stats').classList.add('has-archive');
+    const archiveRows = data.byType.filter(row => row.type === null && (row.archiveCards || row.archiveSnapshots));
+    $('coverage-table').innerHTML = archiveRows.length ? table(
+        ['Площадка', 'Срез', 'Карточки', 'Снимки выдачи'],
+        archiveRows.map(row => [esc(row.platform), esc(row.slice), row.archiveCards, row.archiveSnapshots]))
+        : empty('В загруженных ZIP нет карточек или снимков, которые удалось связать с планом.');
+    $('archive-note').innerHTML = 'Дубли по ID исключены из подсчёта (' + evidence.repeated
+        + '). За пределами плана осталось ' + evidence.outsidePlan + ' ID. '
         + '<a href="https://disk.yandex.ru/client/disk/Search_Quality_Archive">Архив на Яндекс Диске</a>';
 }
 
 $('coverage-note').textContent = stats.n
     ? 'Для ' + stats.n + ' из ' + stats.total + ' запланированных выдач доступны метрики по итоговой разметке.'
-    : evidence ? 'Снимки и карточки загружены. Для расчёта релевантности нужны подтверждённые органические позиции и итоговые оценки.'
-        : 'В текущей выгрузке пока нет выдач с подтверждённым органическим порядком и полной итоговой разметкой.';
-$('stats').innerHTML = [
-    evidence ? [evidence.cards, 'Карточек в архиве по плану', evidence.dates.join(', ')]
-        : [stats.sourceRows, 'Позиций с URL карточки', stats.dates.join(', ')],
+    : evidence ? 'Карточки и снимки сверены с планом. Для оценки качества нужны итоговая разметка и журнал органических позиций.'
+        : 'Для оценки качества нужны итоговая разметка и журнал органических позиций.';
+const headline = evidence ? [
+    [evidence.cards, 'Уникальные карточки по плану', evidence.dates.join(' · ')],
+    [evidence.snapshots, 'Выдачи со снимком по плану', 'Проверено ZIP-файлов: ' + evidence.archives],
+] : [
+    [stats.sourceRows, 'Позиций с URL карточки', stats.dates.join(', ')],
     [stats.finalized + ' / ' + stats.sourceRows, 'Итоговых оценок среди ссылок XLSX', ''],
     [stats.confirmed + ' / ' + stats.total, 'Подтверждённых топ-5 по плану', ''],
     [range(stats.precision), 'Точность топ-5', 'Оценённых выдач: ' + stats.n],
-].map(([value, name, note]) => '<div class="stat"><strong>' + esc(value) + '</strong><span>' + esc(name)
-    + '</span>' + (note ? '<br><small>' + esc(note) + '</small>' : '') + '</div>').join('');
+];
+$('stats').innerHTML = headline.map(([value, name, note]) => '<div class="stat"><strong>' + esc(value) + '</strong><span>'
+    + esc(name) + '</span>' + (note ? '<br><small>' + esc(note) + '</small>' : '') + '</div>').join('');
 
 for (const type of new Set(data.byType.flatMap(row => row.type ? [row.type] : []))) {
     $('type').add(new Option(type, type));
@@ -171,7 +189,9 @@ function renderQuality() {
     const slice = $('slice').value;
     const type = $('type').value;
     const groups = data.byType.filter(row => row.slice === slice && row.type === (type || null));
-    $('quality-table').innerHTML = groups.length ? table(
+    const hasObservations = groups.some(row => row.observed);
+    $('quality-table').hidden = !hasObservations;
+    $('quality-table').innerHTML = hasObservations ? table(
         ['Площадка', 'Ссылок в XLSX', ...(evidence ? ['Карточек / снимков в архиве'] : []), 'Доступно / записано', 'Оценено', 'Точность@5', 'Есть точный ответ', 'Unknown в оценке', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
         groups.map(row => [
             esc(row.platform), row.links,
@@ -182,30 +202,33 @@ function renderQuality() {
             row.observed ? row.short + ' / ' + row.empty : '—',
             row.observed ? row.loadErrors + ' / ' + row.parseErrors : '—',
             (row.observed ? row.unknownStatus : '—') + ' / ' + (row.total - row.observed), row.observed ? row.ads : '—',
-        ])) : empty('Для выбранного типа в этом срезе нет запланированных сценариев.');
-    $('quality-note').textContent = groups.some(row => row.observed)
+        ])) : '';
+    $('quality-note').textContent = hasObservations
         ? 'Пропущенные итоговые оценки в подтверждённых топ-5: '
             + groups.reduce((sum, row) => sum + row.pendingLabels, 0) + '. Неподтверждённые места при статусе ok: '
             + groups.reduce((sum, row) => sum + row.unknownSlots, 0) + '. Расхождения фактического ввода с планом: '
             + groups.reduce((sum, row) => sum + row.queryMismatches, 0) + '.'
-        : 'Для выбранных сценариев нет нормализованного журнала. По снимкам и ссылкам отдельно учитывается покрытие сбора.';
+        : groups.length
+            ? 'В этом срезе для выбранного типа запросов пока нет нормализованного журнала. Точность топ-5 и доля точных ответов недоступны.'
+            : 'Для выбранного типа запросов в этом срезе нет запланированных сценариев.';
     const compare = data.platformsCompared.filter(row => row.slice === slice);
-    $('platform-comparison').innerHTML = compare.length ? table(
+    $('platform-comparison').innerHTML = compare.some(row => row.available || row.excluded) ? table(
         ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
         compare.map(row => [
             esc(row.names[0]) + '<small>' + esc(row.names[1]) + '</small>', comparableCount(row), row.left.n,
             pair(row, 'precision'), pair(row, 'success'),
-        ]), esc(slice) + ' срез · Все типы запросов') : empty('Сравнение площадок недоступно.');
+        ]), esc(slice) + ' срез · Все типы запросов') : empty('В выбранном срезе пока нет общих доступных наблюдений для сравнения площадок.');
 }
 $('slice').addEventListener('change', renderQuality);
 $('type').addEventListener('change', renderQuality);
 renderQuality();
 
-$('slice-comparison').innerHTML = table(
+$('slice-comparison').innerHTML = data.slicesCompared.some(row => row.available || row.excluded) ? table(
     ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Есть точный ответ', 'Жаккар'],
     data.slicesCompared.map(row => [esc(row.platform), comparableCount(row), row.left.n,
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
-    'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.');
+    'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.')
+    : empty('Пока нет сценариев с нормализованными наблюдениями в обоих срезах.');
 
 $('mass-table').innerHTML = data.mass.length ? table(
     ['Дата / площадка', 'Доступно / попыток', 'Средняя длина топ-5', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус', 'Доля повторов', 'Жаккар к предыдущей дате'],
