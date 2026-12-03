@@ -115,8 +115,8 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
     <section id="comparison">
         <div class="section-head"><div><h2>Сравнение</h2><p class="muted">Одинаковый вес каждого общего сценария</p></div></div>
         <div class="panel" id="archive-comparison" hidden><h3>Покрытие площадок в первом срезе</h3><div class="table-wrap" id="archive-comparison-table"></div></div>
-        <div class="panel"><h3>Площадки в выбранном срезе</h3><div class="table-wrap" id="platform-comparison"></div></div>
-        <div class="panel"><h3>Первый и повторный срезы</h3><div class="table-wrap" id="slice-comparison"></div></div>
+        <div class="panel" id="platform-comparison-panel"><h3>Качество по площадкам</h3><div class="table-wrap" id="platform-comparison"></div></div>
+        <div class="panel" id="slice-comparison-panel"><h3>Первый и повторный срезы</h3><div class="table-wrap" id="slice-comparison"></div></div>
     </section>
     <section id="archive">
         <div class="section-head"><h2>Архив по датам</h2></div>
@@ -243,6 +243,7 @@ function renderQuality() {
             ? 'Для общего расчёта по этому срезу ожидаются итоговая разметка и нормализованный журнал команды.'
             : 'Для выбранного типа запросов в этом срезе нет запланированных сценариев.';
     const compare = data.platformsCompared.filter(row => row.slice === slice);
+    $('platform-comparison-panel').hidden = !compare.some(row => row.available || row.excluded);
     $('platform-comparison').innerHTML = compare.some(row => row.available || row.excluded) ? table(
         ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
         compare.map(row => [
@@ -260,6 +261,7 @@ $('slice-comparison').innerHTML = data.slicesCompared.some(row => row.available 
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
     'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.')
     : empty('Пока нет сценариев с нормализованными наблюдениями в обоих срезах.');
+$('slice-comparison-panel').hidden = !data.slicesCompared.some(row => row.available || row.excluded);
 
 $('mass-table').innerHTML = data.mass.length ? table(
     ['Дата / площадка', 'Доступно / попыток', 'Средняя длина топ-5', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус', 'Доля повторов', 'Жаккар к предыдущей дате'],
