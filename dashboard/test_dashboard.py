@@ -134,6 +134,18 @@ def main():
         assert latest["available"] == 1 and latest["parseErrors"] == 1
         assert latest["overlap"] == {"value": 0.5, "n": 1}
         assert data["benchmarks"][0]["peak_mib"] == 8
+        subprocess.run([sys.executable, str(DASHBOARD / "report.py"), str(root / "index.html"),
+                        str(root / "report.md")], check=True)
+        report = (root / "report.md").read_text(encoding="utf-8")
+        assert "10.0%–20.0%" in report and "Профи.ру" in report
+        assert "Контрольный пример" in report and "## Сравнение срезов" in report
+
+        # A partially recovered top-5 must not supply confirmed error examples.
+        partial = {**observations[0], "organic_top5": [*observations[0]["organic_top5"][:4], {"state": "unknown"}]}
+        jsonl(root / "observations.jsonl", [partial, *observations[1:]])
+        _, data = build()
+        assert not any(row["scenario"] == "S001" and row["platform"] == a
+                       and row["slice"] == first for row in data["errors"])
 
         # A known query mismatch affects relevance and paired comparisons, not availability.
         changed_query = {**observations[2], "entered_query": "ремонт"}

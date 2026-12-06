@@ -323,12 +323,13 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
         });
 
         return {
-            byType, platformsCompared, slicesCompared, mass, errors,
+            byType, platformsCompared, slicesCompared, mass,
+            errors: errors.filter(error => rows.some(row => key(row) === key(error) && row.confirmed)),
             evidence: book.evidence ? {
                 archives: book.evidence.archives, cards: book.evidence.cardIds.length,
                 snapshots: archivedSnapshots.size, dates: book.evidence.dates,
                 repeated: book.evidence.repeated, outsidePlan: book.evidence.outsidePlan,
-                daily: [...new Set(book.evidence.dailySnapshots.map(row => JSON.stringify([row[0], row[3]])))].map(value => {
+                daily: [...new Set([...book.evidence.dailySnapshots, ...book.evidence.dailyCards].map(row => JSON.stringify([row[0], row[3]])))].map(value => {
                     const [date, platform] = JSON.parse(value) as [string, string];
                     const snapshots = book.evidence!.dailySnapshots.filter(row => row[0] === date && row[3] === platform);
                     const cards = book.evidence!.dailyCards.filter(row => row[0] === date && row[3] === platform);
@@ -373,7 +374,7 @@ function pilotReviews(book: Book, file?: string) {
         });
         const exact = slots.filter(row => row.verdict === 'exact').length;
         const upper = slots.filter(row => row.verdict !== 'other').length;
-        return { ...review, slots, query: scenario.query, type: scenario.type,
+        return { ...review, slots, query: scenario.query, type: scenario.type, conditionLabel: scenario.condition,
             ...quality([{ scored: 1, exact, upper }]) };
     });
 }

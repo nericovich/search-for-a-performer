@@ -45,7 +45,7 @@ th, td { padding: 12px 10px; vertical-align: top; border-bottom: 1px solid #e3ea
 thead { background: #f2f7f8; }
 th { font-weight: 650; color: #244652; }
 tbody tr:last-child > * { border-bottom: 0; }
-td small { display: block; }
+td small, th small { display: block; }
 caption { text-align: left; padding-bottom: 10px; color: var(--muted); }
 .panel h3 + *, .panel p + *, details + details { margin-top: 12px; }
 .empty { background: #f0f7f7; border-radius: 8px; padding: 12px 14px; color: #29545a; line-height: 1.5; }
@@ -86,6 +86,10 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
 </header>
 <main class="wrap">
     <div class="stats" id="stats"></div>
+    <section class="panel" aria-label="Готовность анализа">
+        <h2>Готовность анализа</h2>
+        <p class="copy" id="analysis-status"></p>
+    </section>
     <section id="collection-coverage" hidden>
         <div class="section-head"><h2>Архив сбора по площадкам</h2></div>
         <div class="panel">
@@ -103,7 +107,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
         </div>
         <div class="panel evidence" id="pilot-panel" hidden>
             <h3>Ручная проверка архивной выдачи</h3>
-            <p class="muted">Один просмотр архивных снимков и профилей. Пять карточек в видимом порядке без явной пометки рекламы. Результаты относятся к этим запросам.</p>
+            <p class="muted">Один просмотр архивных снимков и профилей. Пять карточек в видимом порядке без явной пометки рекламы. Результаты относятся только к этим запросам. Для S019 выезд подтверждается общими областями выезда в профиле; отдельного подтверждения выезда именно для замены насоса нет у всех исполнителей.</p>
             <div class="table-wrap" id="pilot-table" aria-live="polite"></div>
             <div id="pilot-details"></div>
         </div>
@@ -132,7 +136,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
     <section class="panel" aria-label="Методика и источники">
         <details open>
             <summary>Как рассчитаны показатели</summary>
-            <p>Точный ответ требует оценки услуги 2 и подтверждения заданного условия. Верхняя граница допускает явно размеченное <code>unknown</code>, когда остальные оценки не исключают совпадение. Пустое место входит в знаменатель 5. Выдачи с неподтверждённым органическим порядком или отсутствующими итоговыми оценками исключаются из расчёта релевантности. Подтверждённая пустая выдача даёт 0%.</p>
+            <p>Шкала услуги: 2 — точное совпадение, 1 — частичное совпадение, 0 — другая услуга; unknown — недостаточно сведений. Точный ответ требует оценки услуги 2 и подтверждения заданного условия. Если условие не задано, учитывается только услуга. Верхняя граница допускает явно размеченное <code>unknown</code>, когда остальные оценки не исключают совпадение. Пустое место входит в знаменатель 5. Выдачи с неподтверждённым органическим порядком или отсутствующими итоговыми оценками исключаются из расчёта релевантности. Подтверждённая пустая выдача даёт 0%.</p>
             <p>В сравнении остаются общие доступные сценарии без зафиксированных различий в условиях. Учитываются фактический ввод, город и, внутри одной площадки, фильтры. Пропущенные поля журнала не подтверждают совпадение условий. Жаккар считается для полных наборов стабильных ID с непустым объединением. Для Авито используется ID продавца. Повтором считается лишний показ уже учтённого исполнителя в той же органической выдаче. Средняя длина относится к подтверждённому топ-5.</p>
         </details>
         <details>
@@ -160,6 +164,12 @@ const overlap = row => row.n ? number(row.value, 3) + '<small>пар: ' + row.n 
 const link = (url, label) => url ? '<a href="' + esc(url) + '">' + esc(label) + '</a>' : '—';
 const stats = data.totals;
 const evidence = data.evidence;
+$('analysis-status').textContent = 'По итоговой разметке оценено выдач — ' + stats.n
+    + ' из ' + stats.total + '. Ручной пилот — ' + data.pilot.length + ' выдач. '
+    + 'Пар площадок с сопоставимыми оценками — ' + data.platformsCompared.filter(row => row.left.n > 0).length
+    + '. Площадок с оценками в обоих срезах — ' + data.slicesCompared.filter(row => row.left.n > 0).length
+    + '. Строк массовой аналитики — ' + data.mass.length + '. Замеров времени и памяти — ' + data.benchmarks.length
+    + '. Пилот основан на одном просмотре. Для итоговой сдачи нужны проверенная разметка и результаты обеих частей кейса.';
 if (evidence) {
     $('coverage-link').hidden = false;
     $('collection-coverage').hidden = false;
@@ -176,11 +186,13 @@ if (evidence) {
     $('archive-comparison').hidden = !firstSlice.length;
     $('archive-comparison-table').innerHTML = table(
         ['Площадка', 'Карточки', 'Снимки выдачи', 'Сценарии со снимком'],
-        firstSlice.map(row => [esc(row.platform), row.archiveCards, row.archiveSnapshots, row.archiveSnapshots + ' / 24']));
+        firstSlice.map(row => [esc(row.platform), row.archiveCards, row.archiveSnapshots, row.archiveSnapshots + ' / ' + row.total]));
     $('archive-daily-table').innerHTML = table(
         ['Дата', 'Площадка', 'Карточки', 'Снимки выдачи', 'Сценарии'],
         evidence.daily.map(row => [esc(row.date), esc(row.platform), row.cards, row.snapshots, row.scenarios]));
 }
+
+if (!evidence) $('archive-daily-table').innerHTML = empty('Архив исходных карточек и снимков не загружен.');
 
 $('coverage-note').textContent = stats.n
     ? 'Для ' + stats.n + ' из ' + stats.total + ' запланированных выдач доступны метрики по итоговой разметке.'
@@ -210,9 +222,9 @@ function renderPilot(slice, type) {
             esc(row.platform), range(row.precision), row.success[0] ? 'Да' : row.success[1] ? 'Возможно' : 'Нет']))
         : empty('Для выбранного типа запроса ручных оценок пока нет.');
     $('pilot-details').innerHTML = reviews.map(row => '<details><summary>Основания оценок ' + esc(row.scenario)
-        + '</summary>' + table(['Позиция', 'Услуга', 'Условие', 'Основание'], row.slots.map((slot, i) => [
-            (i + 1) + '<small>' + esc(slot.id) + '</small>', esc(slot.service), esc(slot.condition ?? '—'), esc(slot.evidence),
-        ])) + '<p class="muted">Снимок от ' + esc(row.date) + '. ' + esc(row.source) + '</p></details>').join('');
+        + '</summary>' + table(['Позиция', 'Услуга', row.conditionLabel && row.conditionLabel !== 'Без условия' ? esc(row.conditionLabel) : 'Дополнительное условие', 'Основание'], row.slots.map((slot, i) => [
+            i + 1, esc(({0: '0 — другая услуга', 1: '1 — частичное совпадение', 2: '2 — точное совпадение', unknown: 'Неизвестно'})[slot.service]), esc(slot.condition === 'unknown' ? 'Неизвестно' : slot.condition ?? 'Не задано'), esc(slot.evidence),
+        ])) + '</details>').join('');
 }
 
 function renderQuality() {
@@ -223,7 +235,7 @@ function renderQuality() {
     const hasObservations = groups.some(row => row.observed);
     $('quality-table').hidden = !hasObservations;
     $('quality-table').innerHTML = hasObservations ? table(
-        ['Площадка', 'Ссылок в XLSX', ...(evidence ? ['Карточек / снимков в архиве'] : []), 'Доступно / записано', 'Оценено', 'Точность@5', 'Есть точный ответ', 'Unknown в оценке', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
+        ['Площадка', 'Ссылок в XLSX', ...(evidence ? ['Карточек / снимков в архиве'] : []), 'Доступно / записано', 'Оценено', 'Точность@5', 'Доля сценариев с точным ответом', 'Карточек с unknown', 'Короткие / пустые', 'Ошибки загрузки / разбора', 'Неизвестный статус / нет записи', 'Реклама'],
         groups.map(row => [
             esc(row.platform), row.links,
             ...(evidence ? [row.archiveCards + ' / ' + row.archiveSnapshots] : []),
@@ -245,18 +257,18 @@ function renderQuality() {
     const compare = data.platformsCompared.filter(row => row.slice === slice);
     $('platform-comparison-panel').hidden = !compare.some(row => row.available || row.excluded);
     $('platform-comparison').innerHTML = compare.some(row => row.available || row.excluded) ? table(
-        ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Есть точный ответ'],
+        ['Площадки', 'Сопоставимые доступные', 'Оценены на обеих', 'Точность@5', 'Доля сценариев с точным ответом'],
         compare.map(row => [
             esc(row.names[0]) + '<small>' + esc(row.names[1]) + '</small>', comparableCount(row), row.left.n,
             pair(row, 'precision'), pair(row, 'success'),
-        ]), esc(slice) + ' срез · Все типы запросов') : empty('В выбранном срезе пока нет общих доступных наблюдений для сравнения площадок.');
+        ]), esc(slice) + ' срез · Все типы запросов. В парных значениях сверху первая площадка, снизу вторая. Фильтр типа запроса применяется только к разделу «Качество топ-5».') : empty('В выбранном срезе пока нет общих доступных наблюдений для сравнения площадок.');
 }
 $('slice').addEventListener('change', renderQuality);
 $('type').addEventListener('change', renderQuality);
 renderQuality();
 
 $('slice-comparison').innerHTML = data.slicesCompared.some(row => row.available || row.excluded) ? table(
-    ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Есть точный ответ', 'Жаккар'],
+    ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Доля сценариев с точным ответом', 'Жаккар'],
     data.slicesCompared.map(row => [esc(row.platform), comparableCount(row), row.left.n,
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
     'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.')
@@ -281,7 +293,7 @@ $('benchmark-panel').hidden = !data.benchmarks.length;
 const example = data.mismatches.find(row => row.scenario === 'S019' && /на дому/u.test(row.planned)
     && !/на дому/u.test(row.observed));
 $('case').innerHTML = example
-    ? '<h3>В Профи.ру для S019 теряется «на дому»</h3><p>Плановый запрос — «' + esc(example.planned)
+    ? '<h3>S019: в параметре ссылки Профи.ру отсутствует «на дому»</h3><p>Плановый запрос — «' + esc(example.planned)
         + '». В ' + example.count + ' сохранённых ссылках параметр <code>searchTerm</code> содержит «'
         + esc(example.observed) + '». ' + link(example.url, 'Пример ссылки') + '.</p>'
         + '<p><strong>Изменение.</strong> Применять явно указанное «на дому» как фильтр подтверждённого выезда в структурированных данных исполнителя.</p>'
