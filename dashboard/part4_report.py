@@ -55,7 +55,7 @@ def table(headers, rows):
 
 
 def render(a, b):
-    agreement = audit(a, b)  # Reject mismatched contexts before any comparisons.
+    agreement = audit(a, b)
     ma, mb = complete_metrics(a), complete_metrics(b)
     common = sorted(set(a) & set(b))
     disputed = [rid for rid in common if a[rid]['service'] != b[rid]['service'] or

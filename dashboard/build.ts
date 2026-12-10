@@ -262,7 +262,6 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
             };
         };
 
-        // Each comparison uses the common cohort for exactly the two sides displayed.
         const platformsCompared = slices.flatMap(slice => platforms.flatMap((left, i) =>
             platforms.slice(i + 1).map(right => ({
                 slice, names: [left, right],
@@ -404,7 +403,7 @@ function main() {
     const book: Book = JSON.parse(exported);
     const data = analyze(book, readJsonl(values.observations), readJsonl(values.cards), readJsonl(values.archive));
     const safeJson = JSON.stringify({ ...data, pilot: pilotReviews(book, values.pilot), benchmarks: benchmarks(values.benchmarks) }).replaceAll('<', '\\u003c');
-    const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
+    const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('const data = null;', () => `const data = ${safeJson};`);
     const target = resolve(values.output);
     mkdirSync(dirname(target), { recursive: true });
     const temporary = `${target}.${process.pid}.tmp`;

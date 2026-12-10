@@ -140,14 +140,12 @@ def main():
         assert "10.0%–20.0%" in report and "Профи.ру" in report
         assert "Контрольный пример" in report and "## Сравнение срезов" in report
 
-        # A partially recovered top-5 must not supply confirmed error examples.
         partial = {**observations[0], "organic_top5": [*observations[0]["organic_top5"][:4], {"state": "unknown"}]}
         jsonl(root / "observations.jsonl", [partial, *observations[1:]])
         _, data = build()
         assert not any(row["scenario"] == "S001" and row["platform"] == a
                        and row["slice"] == first for row in data["errors"])
 
-        # A known query mismatch affects relevance and paired comparisons, not availability.
         changed_query = {**observations[2], "entered_query": "ремонт"}
         changed_filters = {**observations[1], "filters": {"mode": {"mobile": False, "district": "Центр"}}}
         jsonl(root / "observations.jsonl", [observations[0], changed_filters, changed_query, *observations[3:]])
@@ -162,14 +160,12 @@ def main():
         assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
         assert data["mass"][1]["available"] == 1 and data["mass"][1]["overlap"]["n"] == 0
 
-        # A different recorded city invalidates the pair even when the query matches.
         changed_city = {**observations[1], "city": "Москва"}
         jsonl(root / "observations.jsonl", [observations[0], changed_city, *observations[2:]])
         _, data = build()
         repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
         assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
 
-        # Only unknown-based matches remain possible; the scenario-level bounds diverge.
         markup.cell(row=2, column=8, value="unknown")
         book.save(root / "test.xlsx")
         jsonl(root / "observations.jsonl", observations)
