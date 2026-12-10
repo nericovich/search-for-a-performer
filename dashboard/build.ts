@@ -1,3 +1,4 @@
+import { httpUrl, providerId } from '../card_normalization/provider_id.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -94,29 +95,6 @@ function readJsonl<T>(file?: string): T[] {
             throw new Error(`${file}:${i + 1}: ${error}`);
         }
     });
-}
-
-function httpUrl(value?: string | null) {
-    if (!value) return null;
-    try {
-        const url = new URL(value);
-        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
-    } catch {
-        return null;
-    }
-}
-
-function providerId(platform: string, card?: Card, row?: Markup) {
-    const url = httpUrl(card?.url ?? row?.url);
-    if (platform === 'Профи.ру') {
-        return card?.profile_id || (url && /(^|\.)profi\.ru$/u.test(url.hostname)
-            ? url.searchParams.get('profileId') : null);
-    }
-    if (platform === 'Авито Услуги') return card?.seller_id || null;
-    if (platform === 'Яндекс Исполнители' && url && /(^|\.)yandex\.ru$/u.test(url.hostname)) {
-        return url.pathname.match(/^\/profile\/[^/]+-(\d+)\/?$/u)?.[1] ?? null;
-    }
-    return null;
 }
 
 function classify(row: PilotSlot | undefined, scenario: Scenario) {
@@ -391,6 +369,7 @@ function benchmarks(file?: string): Benchmark[] {
 function main() {
     const { values } = parseArgs({ options: {
         workbook: { type: 'string' }, observations: { type: 'string' }, cards: { type: 'string' },
+        'handler-dir': { type: 'string' }, 'handler-benchmark': { type: 'string' }, 'handler-source': { type: 'string' },
         archive: { type: 'string' }, benchmarks: { type: 'string' },
         'evidence-zip': { type: 'string', multiple: true }, pilot: { type: 'string' },
         output: { type: 'string', default: 'dashboard-output/index.html' },
@@ -403,7 +382,14 @@ function main() {
     ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     const book: Book = JSON.parse(exported);
     const data = analyze(book, readJsonl(values.observations), readJsonl(values.cards), readJsonl(values.archive));
-    const safeJson = JSON.stringify({ ...data, pilot: pilotReviews(book, values.pilot), benchmarks: benchmarks(values.benchmarks) }).replaceAll('<', '\\u003c');
+    const handler = values['handler-dir'] || values['handler-benchmark'] ? (() => {
+        requireValue(values['handler-source']?.trim(), 'Укажите происхождение CSV в --handler-source');
+        return JSON.parse(execFileSync(values.python, [
+            fileURLToPath(new URL('./read_handler.py', import.meta.url)), values['handler-dir'] ?? '',
+            values['handler-benchmark'] ?? '', values['handler-source']!,
+        ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+    })() : null;
+    const safeJson = JSON.stringify({ ...data, handler, pilot: pilotReviews(book, values.pilot), benchmarks: [...benchmarks(values.benchmarks), ...(handler?.timings ?? [])] }).replaceAll('<', '\\u003c');
     const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
     const target = resolve(values.output);
     mkdirSync(dirname(target), { recursive: true });
