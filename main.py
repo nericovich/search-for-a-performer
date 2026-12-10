@@ -117,6 +117,11 @@ async def main():
         )
         page = await context.new_page()
 
+        url = f"https://www.avito.ru/sankt-peterburg/predlozheniya_uslug?q="
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+
+        a = input()
+
         for (scen_id, slice_name, platform), rows_info in tasks.items():
             scen = scenarios[scen_id]
             print(f"\n[{scen_id} | {platform}] Запрос: '{scen['query']}'")
