@@ -1,3 +1,7 @@
 .DS*
 .DS_Store
-.DS_Store
+.venv/
+.env
+browser_profile*/
+/archive*
+__pycache__/*
