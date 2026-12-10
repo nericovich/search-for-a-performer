@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(card_normalization LANGUAGES CXX)
+find_package(json-c CONFIG REQUIRED)
+find_package(LibXml2 REQUIRED)
+add_executable(normalize_cards main.cpp yandex_profile.cpp marketplace.cpp search_observations.cpp)
+target_compile_features(normalize_cards PRIVATE cxx_std_17)
+target_link_libraries(normalize_cards PRIVATE json-c::json-c LibXml2::LibXml2)
