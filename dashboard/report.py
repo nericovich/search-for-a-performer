@@ -38,9 +38,9 @@ def render(data):
     out += ['', '## Сравнение площадок', '', 'Общие доступные — пары без известных расхождений в условиях; если сведения о запросе, городе или фильтрах отсутствуют, совпадение условий не подтверждено. Метрики рассчитаны только по парам с оценками на обеих сторонах.', '']
     out += table(['Срез','Площадка 1','Площадка 2','Общие доступные','Общие оценённые','Точность 1','Точность 2','Ответ 1','Ответ 2'],
         [[r['slice'],*r['names'],r['available'],r['left']['n'],interval(r['left']['precision']),interval(r['right']['precision']),interval(r['left']['success']),interval(r['right']['success'])] for r in data['platformsCompared']])
-    out += ['', '## Сравнение срезов', '']
-    out += table(['Площадка','Общие доступные','Общие оценённые','Точность первый','Точность повторный','Ответ первый','Ответ повторный','Жаккар','Пар с ID'],
-        [[r['platform'],r['available'],r['left']['n'],interval(r['left']['precision']),interval(r['right']['precision']),interval(r['left']['success']),interval(r['right']['success']),r['overlap']['value'],r['overlap']['n']] for r in data['slicesCompared']])
+    out += ['', '## Сравнение срезов', '', 'В сравнении учитываются пары с интервалом 7–10 календарных дней. Пары без обеих дат исключаются.', '']
+    out += table(['Площадка','Общие доступные','Исключено','Общие оценённые','Точность первый','Точность повторный','Ответ первый','Ответ повторный','Жаккар','Пар с ID'],
+        [[r['platform'],r['available'],r['excluded'],r['left']['n'],interval(r['left']['precision']),interval(r['right']['precision']),interval(r['left']['success']),interval(r['right']['success']),r['overlap']['value'],r['overlap']['n']] for r in data['slicesCompared']])
     out += ['', '## Архив', '', 'Сохранённые файлы не подтверждают органический порядок или релевантность. Снимки считаются по сочетаниям сценария, площадки и среза; по датам — по таким сочетаниям на каждую дату. Один и тот же ID, встречающийся в разные даты, может входить в несколько строк таблицы.', '']
     if data['evidence']:
         e=data['evidence'];out += [f"Архивов: {e['archives']}; уникальных карточек по плану: {e['cards']}; сочетаний со снимком: {e['snapshots']}; повторных записей: {e['repeated']}; ID вне плана: {e['outsidePlan']}.", '']
@@ -49,7 +49,16 @@ def render(data):
     out += ['', '## Массовая обработка', '']
     if data['mass']:
         out += table(['Дата','Площадка','Попыток','Доступно','Средняя длина','Короткие','Пустые','Ошибка загрузки','Ошибка разбора','Доля повторов'],[[r['date'],r['platform'],r['total'],r['available'],r['meanLength'],r['short'],r['empty'],r['loadErrors'],r['parseErrors'],pct(r['repeatRate'])] for r in data['mass']])
-    else: out += ['Нормализованный архив наблюдений для расчёта не передан.']
+    elif not (data.get('handler') or {}).get('daily'):
+        out += ['Нормализованный архив наблюдений для расчёта не передан.']
+    handler = data.get('handler') or {}
+    if handler.get('daily') or handler.get('changes'):
+        out += ['', '### Данные обработчика участника 5', '', 'Источник: ' + cell(handler['source']), '']
+        out += table(['Дата', 'Площадка', 'Попыток', 'Доступность', 'Средняя длина', 'Пустых', 'Ошибки загрузки', 'Ошибки разбора', 'Повторных позиций'],
+            [[r['day'], r['platform'], r['attempts'], pct(float(r['availability'])) if r['availability'] else '—', r['mean_length'] or '—', r['empty'], r['load_errors'], r['parse_errors'], r['duplicate_positions']] for r in handler.get('daily', [])])
+        out += ['', '### Изменения состава по сценариям', '']
+        out += table(['Дата', 'Предыдущая дата', 'Площадка', 'Сценарий', 'Пересечение', 'Объединение', 'Жаккар'],
+            [[r['day'], r['previous_day'], r['platform'], r['scenario'], r['common'], r['total'], r['jaccard'] or '—'] for r in handler.get('changes', [])])
     out += ['', '## Замеры', '']
     if data['benchmarks']:
         out += table(['Операция','Время, с','Пиковая память, МиБ','Источник'],[[r['scope'],r['seconds'],r['peak_mib'],r['source']] for r in data['benchmarks']])
@@ -74,12 +83,17 @@ def render(data):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input',type=Path,help='HTML-файл, сгенерированный dashboard/build.ts')
+    parser.add_argument('input',type=Path,help='JSON или HTML, сгенерированный dashboard/build.ts')
     parser.add_argument('output',type=Path,help='путь к отчёту Markdown')
     args=parser.parse_args()
-    match=re.search(r'^const data = (.*);$',args.input.read_text(encoding='utf-8'),re.M)
-    if not match: parser.error('в файле нет расчётных данных сборщика')
-    args.output.write_text(render(json.loads(match.group(1))),encoding='utf-8')
+    source=args.input.read_text(encoding='utf-8')
+    if source.lstrip().startswith('{'):
+        data=json.loads(source)
+    else:
+        match=re.search(r'^const data = (.*);$',source,re.M)
+        if not match: parser.error('в файле нет расчётных данных сборщика')
+        data=json.loads(match.group(1))
+    args.output.write_text(render(data),encoding='utf-8')
 
 
 if __name__ == '__main__':

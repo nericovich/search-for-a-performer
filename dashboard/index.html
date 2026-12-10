@@ -273,7 +273,7 @@ $('slice-comparison').innerHTML = data.slicesCompared.some(row => row.available 
     ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Доля сценариев с точным ответом', 'Жаккар'],
     data.slicesCompared.map(row => [esc(row.platform), comparableCount(row), row.left.n,
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
-    'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.')
+    'Сравниваются пары с интервалом 7–10 календарных дней. В ячейках с двумя значениями сверху указан первый срез, ниже — повторный.')
     : empty('Пока нет сценариев с нормализованными наблюдениями в обоих срезах.');
 $('slice-comparison-panel').hidden = !data.slicesCompared.some(row => row.available || row.excluded);
 

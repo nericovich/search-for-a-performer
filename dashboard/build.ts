@@ -69,6 +69,13 @@ function comparable(left: Metrics, right: Metrics) {
             || left.search_filters === right.search_filters);
 }
 
+// Compare calendar dates recorded at collection, independent of the host timezone.
+function repeatInWindow(firstDate: string | null, repeatDate: string | null) {
+    if (!firstDate || !repeatDate) return false;
+    const days = (Date.parse(repeatDate) - Date.parse(firstDate)) / 86_400_000;
+    return days >= 7 && days <= 10;
+}
+
 function requireValue(condition: unknown, message: string): asserts condition {
     if (!condition) throw new Error(message);
 }
@@ -210,10 +217,10 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
             }
         };
         const queryMetrics = () => db.prepare('SELECT * FROM observation_metrics ORDER BY platform, slice, scenario').all() as Metrics[];
-        const queryOverlap = (rows: Metrics[]) => {
+        const queryOverlap = (rows: Metrics[], eligible = comparable) => {
             const byKey = new Map(rows.map(row => [key(row), row]));
             const pairs = db.prepare('SELECT * FROM provider_overlap').all() as Overlap[];
-            return pairs.filter(row => comparable(
+            return pairs.filter(row => eligible(
                 byKey.get(key({ ...row, slice: row.first }))!,
                 byKey.get(key({ ...row, slice: row.second }))!,
             ));
@@ -223,15 +230,17 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
         for (const id of supplied.keys()) requireValue(plan.has(id), `Наблюдение вне плана: ${id}`);
         for (const [id, row] of plan) useObservation(row, supplied.get(id));
         const rows = queryMetrics();
-        const overlap = queryOverlap(rows);
+        const compareSlices = (left: Metrics, right: Metrics) =>
+            comparable(left, right) && repeatInWindow(left.date, right.date);
+        const overlap = queryOverlap(rows, compareSlices);
         const slices = [first, second];
-        const makePair = (left: Metrics[], right: Metrics[]) => {
+        const makePair = (left: Metrics[], right: Metrics[], compare = comparable) => {
             const byScenario = new Map(right.map(row => [row.scenario, row]));
             const shared = left.flatMap(row => {
                 const pair = byScenario.get(row.scenario);
                 return row.available && pair?.available ? [{ left: row, right: pair }] : [];
             });
-            const eligible = shared.filter(pair => comparable(pair.left, pair.right));
+            const eligible = shared.filter(pair => compare(pair.left, pair.right));
             const scored = eligible.filter(pair => pair.left.scored && pair.right.scored);
             return {
                 available: eligible.length, excluded: shared.length - eligible.length,
@@ -250,7 +259,7 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
         const slicesCompared = platforms.map(platform => ({
             platform,
             ...makePair(rows.filter(row => row.platform === platform && row.slice === first),
-                rows.filter(row => row.platform === platform && row.slice === second)),
+                rows.filter(row => row.platform === platform && row.slice === second), compareSlices),
             overlap: overlapSummary(overlap.filter(row => row.platform === platform && row.first === first && row.second === second)),
         }));
         const byType = slices.flatMap(slice => platforms.flatMap(platform => [null, ...types].flatMap(type => {
@@ -368,13 +377,14 @@ function benchmarks(file?: string): Benchmark[] {
 
 function main() {
     const { values } = parseArgs({ options: {
-        workbook: { type: 'string' }, observations: { type: 'string' }, cards: { type: 'string' },
+        format: { type: 'string', default: 'html' }, workbook: { type: 'string' }, observations: { type: 'string' }, cards: { type: 'string' },
         'handler-dir': { type: 'string' }, 'handler-benchmark': { type: 'string' }, 'handler-source': { type: 'string' },
         archive: { type: 'string' }, benchmarks: { type: 'string' },
         'evidence-zip': { type: 'string', multiple: true }, pilot: { type: 'string' },
         output: { type: 'string', default: 'dashboard-output/index.html' },
         python: { type: 'string', default: 'python3' },
     } });
+    requireValue(['html', 'json'].includes(values.format), '--format должен быть html или json');
     requireValue(values.workbook, 'Укажите --workbook с командной таблицей XLSX');
     const exported = execFileSync(values.python, [
         fileURLToPath(new URL('./export_workbook.py', import.meta.url)),
@@ -390,7 +400,8 @@ function main() {
         ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
     })() : null;
     const safeJson = JSON.stringify({ ...data, handler, pilot: pilotReviews(book, values.pilot), benchmarks: [...benchmarks(values.benchmarks), ...(handler?.timings ?? [])] }).replaceAll('<', '\\u003c');
-    const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
+    const html = values.format === 'json' ? safeJson + '\n'
+        : readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
     const target = resolve(values.output);
     mkdirSync(dirname(target), { recursive: true });
     const temporary = `${target}.${process.pid}.tmp`;

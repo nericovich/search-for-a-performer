@@ -162,6 +162,14 @@ def main():
         assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
         assert data["mass"][1]["available"] == 1 and data["mass"][1]["overlap"]["n"] == 0
 
+        # Six days, eleven days and missing dates cannot enter the comparison.
+        for date in ("2026-12-02", "2026-12-07", None):
+            changed_date = {**observations[1], "collected_at": date}
+            jsonl(root / "observations.jsonl", [observations[0], changed_date, *observations[2:]])
+            _, data = build()
+            repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
+            assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
+
         # A different recorded city invalidates the pair even when the query matches.
         changed_city = {**observations[1], "city": "Москва"}
         jsonl(root / "observations.jsonl", [observations[0], changed_city, *observations[2:]])
