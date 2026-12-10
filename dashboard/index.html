@@ -126,6 +126,8 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
         <div class="section-head"><h2>Архив по датам</h2></div>
         <div class="panel"><h3>Сохранённые данные по датам</h3><div id="archive-daily-table" class="table-wrap"></div></div>
         <div class="panel" id="mass-panel"><h3>Доступность и состав выдачи</h3><div id="mass-table" class="table-wrap"></div></div>
+        <div class="panel" id="handler-panel" hidden><h3>Отчёт обработчика C++</h3><p id="handler-source"></p>
+        <div id="handler-daily" class="table-wrap"></div><details><summary>Изменения по сценариям</summary><div id="handler-changes" class="table-wrap"></div></details></div>
         <div class="panel" id="benchmark-panel"><h3>Время и пиковая память</h3><div id="benchmark-table" class="table-wrap"></div></div>
     </section>
     <section id="evidence">
@@ -271,7 +273,7 @@ $('slice-comparison').innerHTML = data.slicesCompared.some(row => row.available 
     ['Площадка', 'Сопоставимые доступные', 'Оценены в обоих срезах', 'Точность@5', 'Доля сценариев с точным ответом', 'Жаккар'],
     data.slicesCompared.map(row => [esc(row.platform), comparableCount(row), row.left.n,
         pair(row, 'precision'), pair(row, 'success'), overlap(row.overlap)]),
-    'В ячейках с двумя значениями сначала показан первый срез, ниже повторный.')
+    'Сравниваются пары с интервалом 7–10 календарных дней и совпадающими запросом, городом и фильтрами. В ячейках с двумя значениями сверху указан первый срез, ниже — повторный.')
     : empty('Пока нет сценариев с нормализованными наблюдениями в обоих срезах.');
 $('slice-comparison-panel').hidden = !data.slicesCompared.some(row => row.available || row.excluded);
 
@@ -284,6 +286,14 @@ $('mass-table').innerHTML = data.mass.length ? table(
         overlap(row.overlap) + (row.previous ? '<small>' + esc(row.previous) + '</small>' : '')]))
     : empty('Архив нормализованных наблюдений для массового сбора пока не загружен.');
 $('mass-panel').hidden = !data.mass.length;
+if (data.handler?.daily.length) {
+    $('handler-panel').hidden = false;
+    $('handler-source').textContent = data.handler.source;
+    $('handler-daily').innerHTML = table(['Дата', 'Площадка', 'Попыток', 'Доступность', 'Средняя длина', 'Повторных позиций'],
+        data.handler.daily.map(r => [r.day, r.platform, r.attempts, r.availability, r.mean_length, r.duplicate_positions].map(esc)));
+    $('handler-changes').innerHTML = table(['Предыдущая дата', 'Дата', 'Площадка', 'Сценарий', 'Общие', 'Всего уникальных', 'Жаккар'],
+        data.handler.changes.map(r => [r.previous_day, r.day, r.platform, r.scenario, r.common, r.total, r.jaccard].map(esc)));
+}
 $('benchmark-table').innerHTML = data.benchmarks.length ? table(
     ['Объём / операция', 'Время, с', 'Пиковая память, МиБ', 'Источник замера'],
     data.benchmarks.map(row => [esc(row.scope), number(row.seconds, 3), number(row.peak_mib, 3), esc(row.source)]))
