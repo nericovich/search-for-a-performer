@@ -31,12 +31,12 @@ def s3_client():
     )
 
 
-def save_media(client, body):
-    checksum = hashlib.sha256(body).hexdigest()
+def save_media(client, body, *, directory="history", extension="png", content_type="image/png", checksum=None):
+    checksum = checksum or hashlib.sha256(body).hexdigest()
     bucket = os.environ["S3_BUCKET"]
-    key = f"performer-search/history/{checksum}.png"
+    key = f"performer-search/{directory}/{checksum}.{extension}"
     client.put_object(
-        Bucket=bucket, Key=key, Body=body, ContentType="image/png",
+        Bucket=bucket, Key=key, Body=body, ContentType=content_type,
         Metadata={"sha256": checksum},
     )
     saved = client.head_object(Bucket=bucket, Key=key)
@@ -53,6 +53,9 @@ def inventory(connection):
             (SELECT count(*) FROM scenarios) AS scenarios,
             (SELECT count(*) FROM crawl_batches WHERE source = 'archive') AS history_batches,
             (SELECT count(*) FROM crawl_batches WHERE source = 'parser') AS parser_batches,
+            (SELECT count(*) FROM search_runs WHERE ingest_digest IS NOT NULL) AS parser_captures,
+            (SELECT count(*) FROM search_results WHERE legacy_row_id IS NULL AND snapshot_id IS NOT NULL)
+                AS parser_cards,
             (SELECT count(*) FROM search_results WHERE legacy_row_id IS NOT NULL AND url IS NOT NULL)
                 AS history_cards,
             (SELECT count(*) FROM search_results WHERE legacy_row_id IS NOT NULL AND url IS NULL)

@@ -70,7 +70,8 @@ def published_revision(connection, result_id):
 
 def get_result(connection, row_id):
     result = connection.execute(
-        "SELECT id FROM search_results WHERE legacy_row_id = %s", (row_id,),
+        "SELECT id FROM search_results WHERE legacy_row_id = %s OR (legacy_row_id IS NULL AND id = %s)",
+        (row_id, row_id),
     ).fetchone()
     if result is None:
         raise HTTPException(404, "Unknown row")
