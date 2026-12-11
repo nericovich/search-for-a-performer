@@ -230,8 +230,11 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
         for (const id of supplied.keys()) requireValue(plan.has(id), `Наблюдение вне плана: ${id}`);
         for (const [id, row] of plan) useObservation(row, supplied.get(id));
         const rows = queryMetrics();
+        const hasSearchContext = (row: Metrics) => row.city !== null && row.search_filters !== null
+            && normalize(supplied.get(key(row))?.entered_query) !== '';
         const compareSlices = (left: Metrics, right: Metrics) =>
-            comparable(left, right) && repeatInWindow(left.date, right.date);
+            hasSearchContext(left) && hasSearchContext(right) && comparable(left, right)
+            && repeatInWindow(left.date, right.date);
         const overlap = queryOverlap(rows, compareSlices);
         const slices = [first, second];
         const makePair = (left: Metrics[], right: Metrics[], compare = comparable) => {

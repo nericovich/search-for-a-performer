@@ -69,7 +69,7 @@ def main():
     ]
     observations[0].update(entered_query=" РЕМОНТ   НА ДОМУ ", city="Санкт-Петербург",
                            filters={"mode": {"district": "Центр", "mobile": True}})
-    observations[1].update(city="санкт-петербург",
+    observations[1].update(entered_query="ремонт на дому", city="санкт-петербург",
                            filters={"mode": {"mobile": True, "district": "Центр"}})
     archive = [
         observations[0], observations[1], observations[3],
@@ -166,6 +166,14 @@ def main():
         for date in ("2026-12-02", "2026-12-07", None):
             changed_date = {**observations[1], "collected_at": date}
             jsonl(root / "observations.jsonl", [observations[0], changed_date, *observations[2:]])
+            _, data = build()
+            repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
+            assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
+
+        # Incomplete context cannot establish matching conditions between slices.
+        for field in ("entered_query", "city", "filters"):
+            incomplete = {**observations[1], field: None}
+            jsonl(root / "observations.jsonl", [observations[0], incomplete, *observations[2:]])
             _, data = build()
             repeat = next(row for row in data["slicesCompared"] if row["platform"] == a)
             assert repeat["available"] == 0 and repeat["excluded"] == 1 and repeat["overlap"]["n"] == 0
