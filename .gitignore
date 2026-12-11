@@ -1,5 +1,5 @@
 .venv/
 .env
 browser_profile*/
-/archive*
-__pycache__/*
+*archive*
+__pycache__

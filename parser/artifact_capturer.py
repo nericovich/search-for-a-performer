@@ -6,7 +6,6 @@ from bs4 import BeautifulSoup
 
 
 async def save_serp_screenshot(page, archive_dir: Path, serp_id: str, viewport_height: int | None = None) -> str:
-    """Сохраняет скриншот поисковой выдачи (SERP) с индивидуальной высотой окна под площадку."""
     serp_folder = archive_dir / "serp"
     serp_folder.mkdir(parents=True, exist_ok=True)
 
@@ -24,10 +23,10 @@ async def save_serp_screenshot(page, archive_dir: Path, serp_id: str, viewport_h
     return serp_rel
 
 
-async def capture_card_artifacts(page, archive_dir: Path, card_url: str, row_id: str) -> str:
+async def capture_card_artifacts(page, archive_dir: Path, card_url: str, file_prefix: str) -> dict:
     """
-    Открывает карточку исполнителя, сохраняет HTML, JSON с текстом и скриншот PNG.
-    Возвращает строку с относительными путями внутри архива.
+    Открывает карточку, сохраняет HTML, JSON и PNG.
+    Возвращает словарь с данными для API и строкой путей для Excel.
     """
     card_folder = archive_dir / "cards"
     card_folder.mkdir(parents=True, exist_ok=True)
@@ -41,24 +40,23 @@ async def capture_card_artifacts(page, archive_dir: Path, card_url: str, row_id:
         tag.decompose()
     clean_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
 
-    html_rel = f"cards/{row_id}.html"
-    json_rel = f"cards/{row_id}.json"
-    png_rel = f"cards/{row_id}.png"
+    html_rel = f"cards/{file_prefix}.html"
+    json_rel = f"cards/{file_prefix}.json"
+    png_rel = f"cards/{file_prefix}.png"
+
+    json_text = json.dumps(
+        {
+            "file_prefix": file_prefix,
+            "url": card_url,
+            "collected_at": datetime.datetime.now().astimezone().isoformat(),
+            "extracted_text": clean_text,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
 
     (archive_dir / html_rel).write_text(html_content, encoding="utf-8")
-    (archive_dir / json_rel).write_text(
-        json.dumps(
-            {
-                "row_id": row_id,
-                "url": card_url,
-                "collected_at": datetime.datetime.now().isoformat(),
-                "extracted_text": clean_text,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    (archive_dir / json_rel).write_text(json_text, encoding="utf-8")
 
     original_viewport = page.viewport_size
     is_avito = "avito.ru" in card_url
@@ -71,4 +69,9 @@ async def capture_card_artifacts(page, archive_dir: Path, card_url: str, row_id:
     if is_avito and original_viewport:
         await page.set_viewport_size(original_viewport)
 
-    return f"{png_rel} | {html_rel} | {json_rel}"
+    return {
+        "paths_str": f"{png_rel} | {html_rel} | {json_rel}",
+        "png_rel": png_rel,
+        "html": html_content,
+        "json_text": json_text,
+    }
