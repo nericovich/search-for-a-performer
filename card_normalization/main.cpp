@@ -242,7 +242,7 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output, 
             else { null_field(obj, key); report(path.string(), "missing " + sibling.filename().string()); }
         }
         for (auto key : {"scenario_id","slice","platform","planned_position","planned_query","query_type",
-                         "target","condition","name","description","profile_id","listing_id","listing_title","listing_unavailability_reason","seller_id","seller_name","position_in_results","is_ad","source_search_term","source_search_term_matches_plan"})
+                         "target","condition","name","description","yandex_service_catalog","profile_id","listing_id","listing_title","listing_unavailability_reason","seller_id","seller_name","position_in_results","is_ad","source_search_term","source_search_term_matches_plan"})
             null_field(obj, key);
         auto plan = markup.find(id);
         if (plan == markup.end()) report(path.string(), "no unique markup row for " + id);
@@ -266,6 +266,8 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output, 
                 auto profile = read_yandex_profile(fs::path(path).replace_extension(".html"), source.at("url"));
                 if (profile.name) put(obj, "name", *profile.name);
                 if (profile.description) put(obj, "description", *profile.description);
+                if (profile.service_catalog)
+                    json_object_object_add(obj, "yandex_service_catalog", json_object_get(profile.service_catalog.get()));
             }
             const bool profi = row.at("platform") == "Профи.ру";
             if (profi || row.at("platform") == "Авито Услуги") {
