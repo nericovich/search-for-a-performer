@@ -157,26 +157,107 @@ async def main():
         )
         page = await context.new_page()
 
-        await page.goto("https://www.avito.ru/sankt-peterburg/predlozheniya_uslug", wait_until="domcontentloaded", timeout=45000)
-        await asyncio.to_thread(input, "Пройдите капчу при необходимости и нажмите Enter для старта...")
+        try:
+            await page.goto("https://www.avito.ru/sankt-peterburg/predlozheniya_uslug", wait_until="domcontentloaded", timeout=45000)
+            await asyncio.to_thread(input, "Пройдите капчу при необходимости и нажмите Enter для старта...")
 
-        for (scen_id, slice_name, platform), rows_info in tasks.items():
-            task_key = make_task_key(slice_name, scen_id, platform)
-            if task_key in completed_tasks:
-                print(f"[{scen_id} | {platform}] Уже выполнено ранее (progress_state.json) — пропускаем.")
-                continue
+            for (scen_id, slice_name, platform), rows_info in tasks.items():
+                task_key = make_task_key(slice_name, scen_id, platform)
+                if task_key in completed_tasks:
+                    print(f"[{scen_id} | {platform}] Уже выполнено ранее (progress_state.json) — пропускаем.")
+                    continue
 
-            scen = scenarios[scen_id]
-            capture_id = str(uuid.uuid4())
-            collected_at = datetime.datetime.now().astimezone().isoformat()
-            print(f"\n[{scen_id} | {platform}] Запрос: '{scen['query']}' (capture_id={capture_id})")
+                scen = scenarios[scen_id]
+                capture_id = str(uuid.uuid4())
+                collected_at = datetime.datetime.now().astimezone().isoformat()
+                print(f"\n[{scen_id} | {platform}] Запрос: '{scen['query']}' (capture_id={capture_id})")
 
-            handler = scrapers.PLATFORM_HANDLERS[platform]
-            try:
-                serp_data = await handler(page, scen["query"])
-            except Exception as e:
-                print(f"  Ошибка парсинга выдачи: {e}")
-                api.send_capture({
+                handler = scrapers.PLATFORM_HANDLERS[platform]
+                try:
+                    serp_data = await handler(page, scen["query"])
+                except Exception as e:
+                    print(f"  Ошибка парсинга выдачи: {e}")
+                    try:
+                        api.send_capture({
+                            "batch_id": batch_id,
+                            "capture_id": capture_id,
+                            "scenario": scen_id,
+                            "scenario_version": 1,
+                            "platform": platform,
+                            "slice": slice_name,
+                            "collected_at": collected_at,
+                            "entered_query": scen["query"],
+                            "city": "Санкт-Петербург",
+                            "filters": {},
+                            "url": "",
+                            "status": "load_error",
+                            "results": [],
+                            "organic_top5": [{"position": i, "state": "unknown"} for i in range(1, 6)],
+                        })
+                    except Exception as api_err:
+                        raise RuntimeError(f"Критическая ошибка API при отправке load_error ({scen_id} | {platform}): {api_err}") from api_err
+                    continue
+
+                items = serp_data.get("items", [])
+
+                if "авито" in platform.lower() and not items:
+                    print(f"  [Ошибка] С платформы '{platform}' не получено ни одной карточки для '{scen['query']}' (вероятна капча или блокировка). В прогресс не добавляем.")
+                    continue
+
+                serp_id = f"{scen_id}_{slice_name}_{platform}_{run_timestamp}".replace(" ", "_")
+                serp_height = PLATFORM_SERP_HEIGHTS.get(platform, 2000)
+                serp_rel = await capturer.save_serp_screenshot(page, archive_dir, serp_id, viewport_height=serp_height)
+                serp_png_path = archive_dir / serp_rel
+
+                api_results = []
+                captured_photos = {}
+                ad_comments = {}
+
+                for item in items:
+                    pos = item["position"]
+                    card_url = item["url"]
+                    is_ad = item["is_ad"]
+                    comment = item.get("comment")
+
+                    if is_ad and comment:
+                        ad_comments[pos] = comment
+
+                    file_prefix = f"{scen_id}_{slice_name}_{platform}_pos{pos}".replace(" ", "_")
+                    print(f"  Позиция {pos} [{'РЕКЛАМА: ' + comment if is_ad else 'ОРГАНИКА'}]: {card_url}")
+
+                    result_entry = {
+                        "position": pos,
+                        "url": card_url,
+                        "is_ad": is_ad,
+                    }
+
+                    try:
+                        artifacts = await capturer.capture_card_artifacts(page, archive_dir, card_url, file_prefix)
+                        result_entry["card"] = {
+                            "provider_id": item["provider_id"],
+                            "html": artifacts["html"],
+                            "json_text": artifacts["json_text"],
+                        }
+                        captured_photos[pos] = (archive_dir / artifacts["png_rel"], card_url)
+                    except Exception as e:
+                        print(f"    Ошибка открытия карточки {card_url}: {e}")
+
+                    api_results.append(result_entry)
+
+                organic_positions = [r["position"] for r in api_results if not r["is_ad"]]
+                organic_top5 = []
+                for org_idx in range(1, 6):
+                    if org_idx <= len(organic_positions):
+                        organic_top5.append({
+                            "position": org_idx,
+                            "state": "filled",
+                            "result_position": organic_positions[org_idx - 1],
+                        })
+                    else:
+                        state = "empty" if len(api_results) == 0 else "unknown"
+                        organic_top5.append({"position": org_idx, "state": state})
+
+                capture_payload = {
                     "batch_id": batch_id,
                     "capture_id": capture_id,
                     "scenario": scen_id,
@@ -187,123 +268,54 @@ async def main():
                     "entered_query": scen["query"],
                     "city": "Санкт-Петербург",
                     "filters": {},
-                    "url": "",
-                    "status": "load_error",
-                    "results": [],
-                    "organic_top5": [{"position": i, "state": "unknown"} for i in range(1, 6)],
-                })
-                continue
-
-            serp_id = f"{scen_id}_{slice_name}_{platform}_{run_timestamp}".replace(" ", "_")
-            serp_height = PLATFORM_SERP_HEIGHTS.get(platform, 2000)
-            serp_rel = await capturer.save_serp_screenshot(page, archive_dir, serp_id, viewport_height=serp_height)
-
-            items = serp_data["items"]
-            api_results = []
-            captured_photos = {}
-            ad_comments = {}
-
-            for item in items:
-                pos = item["position"]
-                card_url = item["url"]
-                is_ad = item["is_ad"]
-                comment = item.get("comment")
-
-                if is_ad and comment:
-                    ad_comments[pos] = comment
-
-                file_prefix = f"{scen_id}_{slice_name}_{platform}_pos{pos}".replace(" ", "_")
-                print(f"  Позиция {pos} [{'РЕКЛАМА: ' + comment if is_ad else 'ОРГАНИКА'}]: {card_url}")
-
-                result_entry = {
-                    "position": pos,
-                    "url": card_url,
-                    "is_ad": is_ad,
+                    "url": serp_data["serp_url"],
+                    "status": "ok" if api_results else "empty",
+                    "serp_html": serp_data["serp_html"],
+                    "results": api_results,
+                    "organic_top5": organic_top5,
                 }
 
                 try:
-                    artifacts = await capturer.capture_card_artifacts(page, archive_dir, card_url, file_prefix)
-                    result_entry["card"] = {
-                        "provider_id": item["provider_id"],
-                        "html": artifacts["html"],
-                        "json_text": artifacts["json_text"],
-                    }
-                    captured_photos[pos] = (archive_dir / artifacts["png_rel"], card_url)
+                    resp_data = api.send_capture(capture_payload)
+                    run_id = resp_data.get("run_id")
+                    print(f"  [API] Прогон сохранён (run_id={run_id})")
+
+                    # Загрузка общего скриншота выдачи (поисковая строка + 5 карточек)
+                    if run_id and serp_png_path.exists():
+                        api.upload_serp_screenshot(run_id, serp_png_path)
+                        print(f"    [API] Общий скриншот выдачи загружен для {run_id}")
+
+                    for res_row in resp_data.get("results", []):
+                        pos = res_row["position"]
+                        api_row_id = res_row["row_id"]
+
+                        if res_row.get("snapshot_id") and pos in captured_photos:
+                            png_path, src_url = captured_photos[pos]
+                            api.upload_card_photo(api_row_id, png_path, src_url)
+                            print(f"    [API] Фото загружено для {api_row_id} (pos={pos})")
+
+                        if pos in ad_comments:
+                            api.publish_note(api_row_id, ad_comments[pos])
+                            print(f"    [API] Опубликована пометка '{ad_comments[pos]}' для {api_row_id}")
+
                 except Exception as e:
-                    print(f"    Ошибка открытия карточки {card_url}: {e}")
+                    raise RuntimeError(f"Критическая ошибка API ({scen_id} | {platform}): {e}") from e
 
-                api_results.append(result_entry)
+                organic_items = [i for i in items if not i["is_ad"]]
+                rows_info.sort(key=lambda x: x[2])
+                for (row_idx, row_id, org_pos) in rows_info:
+                    if row_idx is None or org_pos > len(organic_items):
+                        continue
+                    org_item = organic_items[org_pos - 1]
+                    prefix = f"{scen_id}_{slice_name}_{platform}_pos{org_item['position']}".replace(" ", "_")
+                    paths_str = f"cards/{prefix}.png | cards/{prefix}.html | cards/{prefix}.json"
+                    excel_io.write_card_row(ws_razm, row_idx, org_item["url"], today_str, paths_str, serp_rel)
 
-            organic_positions = [r["position"] for r in api_results if not r["is_ad"]]
-            organic_top5 = []
-            for org_idx in range(1, 6):
-                if org_idx <= len(organic_positions):
-                    organic_top5.append({
-                        "position": org_idx,
-                        "state": "filled",
-                        "result_position": organic_positions[org_idx - 1],
-                    })
-                else:
-                    state = "empty" if len(api_results) == 0 else "unknown"
-                    organic_top5.append({"position": org_idx, "state": state})
-
-            capture_payload = {
-                "batch_id": batch_id,
-                "capture_id": capture_id,
-                "scenario": scen_id,
-                "scenario_version": 1,
-                "platform": platform,
-                "slice": slice_name,
-                "collected_at": collected_at,
-                "entered_query": scen["query"],
-                "city": "Санкт-Петербург",
-                "filters": {},
-                "url": serp_data["serp_url"],
-                "status": "ok" if api_results else "empty",
-                "serp_html": serp_data["serp_html"],
-                "results": api_results,
-                "organic_top5": organic_top5,
-            }
-
-            api_ok = False
-            try:
-                resp_data = api.send_capture(capture_payload)
-                print(f"  [API] Прогон сохранён (run_id={resp_data.get('run_id')})")
-
-                for res_row in resp_data.get("results", []):
-                    pos = res_row["position"]
-                    api_row_id = res_row["row_id"]
-
-                    if res_row.get("snapshot_id") and pos in captured_photos:
-                        png_path, src_url = captured_photos[pos]
-                        api.upload_card_photo(api_row_id, png_path, src_url)
-                        print(f"    [API] Фото загружено для {api_row_id} (pos={pos})")
-
-                    if pos in ad_comments:
-                        api.publish_note(api_row_id, ad_comments[pos])
-                        print(f"    [API] Опубликована пометка '{ad_comments[pos]}' для {api_row_id}")
-
-                api_ok = True
-
-            except Exception as e:
-                print(f"  [API] Ошибка отправки на сервер: {e}")
-
-            organic_items = [i for i in items if not i["is_ad"]]
-            rows_info.sort(key=lambda x: x[2])
-            for (row_idx, row_id, org_pos) in rows_info:
-                if row_idx is None or org_pos > len(organic_items):
-                    continue
-                org_item = organic_items[org_pos - 1]
-                prefix = f"{scen_id}_{slice_name}_{platform}_pos{org_item['position']}".replace(" ", "_")
-                paths_str = f"cards/{prefix}.png | cards/{prefix}.html | cards/{prefix}.json"
-                excel_io.write_card_row(ws_razm, row_idx, org_item["url"], today_str, paths_str, serp_rel)
-
-            wb.save(EXCEL_PATH)
-
-            if api_ok:
+                wb.save(EXCEL_PATH)
                 mark_completed(slice_name, scen_id, platform, completed_tasks)
 
-        await context.close()
+        finally:
+            await context.close()
 
 
 if __name__ == "__main__":

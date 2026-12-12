@@ -42,10 +42,10 @@ async def parse_yandex_services(page, query: str) -> dict:
             let isAd = false;
             let comment = null;
 
-            if (/\\bпродвинуто\\b/i.test(text)) {
+            if (/\bпродвинуто\b/i.test(text)) {
                 isAd = true;
                 comment = 'Продвинуто';
-            } else if (/\\b(реклама|промо)\\b/i.test(text)) {
+            } else if (/\b(реклама|промо)\b/i.test(text)) {
                 isAd = true;
                 comment = 'Реклама';
             }
@@ -65,25 +65,42 @@ async def parse_yandex_services(page, query: str) -> dict:
 
 
 async def parse_profi_ru(page, query: str) -> dict:
-    """Сбор выдачи Профи.ру с определением рекламы и открытием анкет в новых вкладках."""
+    """Сбор выдачи Профи.ру с ожиданием загрузки результатов для длинных запросов."""
     await page.goto("https://profi.ru/geo-spb/", wait_until="domcontentloaded", timeout=45000)
     await page.wait_for_timeout(2000)
 
     search_input = page.locator(
         'input[placeholder*="Специалист"], input[placeholder*="Услуга"], input[type="search"]'
     ).first
+
     if await search_input.count() > 0 and await search_input.is_visible():
         await search_input.click()
-        await search_input.fill(query)
+        await search_input.fill("")
+        await search_input.type(query, delay=35)
         await page.wait_for_timeout(1500)
 
-        suggestion = page.locator('[role="option"], [class*="suggest"] li, [class*="Suggest"] div').first
-        if await suggestion.count() > 0 and await suggestion.is_visible():
-            await suggestion.click()
+        # Сначала пробуем явную кнопку "Найти", затем Enter
+        find_btn = page.locator('button[type="submit"], button:has-text("Найти")').first
+        url_before_search = page.url
+
+        if await find_btn.count() > 0 and await find_btn.is_visible():
+            await find_btn.click()
         else:
             await page.keyboard.press("Enter")
-        await page.wait_for_timeout(3000)
 
+        # Если страница не начала переход (например, нужно выбрать подсказку) — пробуем Enter ещё раз
+        await page.wait_for_timeout(1500)
+        if page.url == url_before_search:
+            await search_input.focus()
+            await page.keyboard.press("Enter")
+
+        # Ждём реального изменения URL или появления контента вместо фиксированного sleep
+        try:
+            await page.wait_for_url(lambda u: u != url_before_search, timeout=15000)
+        except Exception:
+            pass
+
+    # Переключаемся на вкладку «Специалисты», если ещё не на ней
     if "tabName=PROFILES" not in page.url:
         menu_tab = page.locator("a, button, [role='tab'], div, span").filter(
             has_text=re.compile(r"^\s*Специалисты(\s+\d+)?\s*$")
@@ -91,23 +108,38 @@ async def parse_profi_ru(page, query: str) -> dict:
 
         if await menu_tab.count() > 0 and await menu_tab.is_visible():
             await menu_tab.click()
-            await page.wait_for_timeout(2500)
         else:
             sep = "&" if "?" in page.url else "?"
             await page.goto(f"{page.url}{sep}tabName=PROFILES", wait_until="domcontentloaded", timeout=30000)
-            await page.wait_for_timeout(2500)
+
+    # Ждём появления хотя бы одной карточки/имени специалиста (до 20 секунд)
+    try:
+        await page.wait_for_function(
+            """() => {
+                const nameRegex = /^[А-ЯЁ][а-яё]{1,20}\s+[А-ЯЁ]\.$/;
+                for (const el of document.querySelectorAll('a, h2, h3, span, div')) {
+                    if (el.children.length === 0 && nameRegex.test((el.innerText || '').trim())) {
+                        return true;
+                    }
+                }
+                return false;
+            }""",
+            timeout=20000,
+        )
+    except Exception:
+        await page.wait_for_timeout(3000)
 
     for _ in range(3):
         await page.mouse.wheel(0, 800)
-        await page.wait_for_timeout(600)
+        await page.wait_for_timeout(1200)
     await page.evaluate("window.scrollTo(0, 0)")
-    await page.wait_for_timeout(600)
+    await page.wait_for_timeout(1000)
 
     list_url = page.url
     serp_html = await page.content()
 
     candidates = await page.evaluate("""() => {
-        const nameRegex = /^[А-ЯЁ][а-яё]{1,20}\\s+[А-ЯЁ]\\.$/;
+        const nameRegex = /^[А-ЯЁ][а-яё]{1,20}\s+[А-ЯЁ]\.$/;
         const seen = new Set();
         const res = [];
         for (const el of document.querySelectorAll('a, h2, h3, span, div')) {
@@ -119,10 +151,10 @@ async def parse_profi_ru(page, query: str) -> dict:
                 const cardText = card ? card.innerText : '';
                 let isAd = false;
                 let comment = null;
-                if (/\\bпродвинуто\\b/i.test(cardText)) {
+                if (/\bпродвинуто\b/i.test(cardText)) {
                     isAd = true;
                     comment = 'Продвинуто';
-                } else if (/\\b(реклама|промо)\\b/i.test(cardText)) {
+                } else if (/\b(реклама|промо)\b/i.test(cardText)) {
                     isAd = true;
                     comment = 'Реклама';
                 }
@@ -148,13 +180,13 @@ async def parse_profi_ru(page, query: str) -> dict:
                 continue
 
             await el.scroll_into_view_if_needed()
-            await page.wait_for_timeout(300)
+            await page.wait_for_timeout(1000)
 
             context = page.context
             pages_before = len(context.pages)
 
-            await el.click(modifiers=["Control"], timeout=4000)
-            await page.wait_for_timeout(2000)
+            await el.click(modifiers=["Control"], timeout=8000)
+            await page.wait_for_timeout(2500)
 
             profile_url = None
             if len(context.pages) > pages_before:
@@ -235,10 +267,10 @@ async def parse_avito(page, query: str) -> dict:
             let isAd = false;
             let comment = null;
 
-            if (/\\bпродвинуто\\b/i.test(text)) {
+            if (/\bпродвинуто\b/i.test(text)) {
                 isAd = true;
                 comment = 'Продвинуто';
-            } else if (/\\bреклама\\b/i.test(text)) {
+            } else if (/\bреклама\b/i.test(text)) {
                 isAd = true;
                 comment = 'Реклама';
             }

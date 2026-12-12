@@ -1,4 +1,3 @@
-import uuid
 import requests
 from pathlib import Path
 
@@ -6,63 +5,83 @@ from pathlib import Path
 class SearchApiClient:
     def __init__(self, base_url: str, token: str):
         self.base_url = base_url.rstrip("/")
-        self.headers = {
+        self.session = requests.Session()
+        self.session.headers.update({
             "Authorization": f"Bearer {token}",
-        }
+        })
+
+    def _raise_for_status(self, resp: requests.Response, action: str) -> None:
+        if not resp.ok:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except Exception:
+                detail = resp.text
+            raise RuntimeError(f"{action}: HTTP {resp.status_code} — {detail}")
 
     def check_auth(self) -> dict:
-        resp = requests.get(f"{self.base_url}/v1/me", headers=self.headers, timeout=15)
-        resp.raise_for_status()
+        resp = self.session.get(f"{self.base_url}/v1/me", timeout=30)
+        self._raise_for_status(resp, "Ошибка проверки токена (/v1/me)")
         return resp.json()
 
     def send_capture(self, payload: dict) -> dict:
-        """Отправляет прогон сценария (POST /v1/captures). Возвращает ответ с row_id."""
-        resp = requests.post(
+        resp = self.session.post(
             f"{self.base_url}/v1/captures",
-            headers={**self.headers, "Content-Type": "application/json"},
             json=payload,
             timeout=60,
         )
-        if not resp.ok:
-            raise RuntimeError(f"API {resp.status_code} ({resp.url}): {resp.text}")
+        self._raise_for_status(resp, "Ошибка отправки прогона (/v1/captures)")
         return resp.json()
 
-    def upload_card_photo(self, row_id: str, photo_path: Path, source_url: str) -> dict:
-        """Загружает скриншот карточки (POST /v1/cards/{row_id}/photos)."""
-        headers = {
-            **self.headers,
-            "Content-Type": "application/octet-stream",
-            "X-Photo-Source": source_url,
-        }
-        with open(photo_path, "rb") as f:
-            resp = requests.post(
-                f"{self.base_url}/v1/cards/{row_id}/photos",
-                headers=headers,
-                data=f,
-                timeout=60,
-            )
-        if not resp.ok:
-            raise RuntimeError(f"API {resp.status_code} ({resp.url}): {resp.text}")
+    def upload_serp_screenshot(self, run_id: str, screenshot_path: Path | str) -> dict:
+        """Загружает общий PNG-скриншот выдачи для прогона POST /v1/captures/{run_id}/screenshot."""
+        path = Path(screenshot_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Файл скриншота выдачи не найден: {path}")
+
+        data = path.read_bytes()
+        resp = self.session.post(
+            f"{self.base_url}/v1/captures/{run_id}/screenshot",
+            headers={"Content-Type": "image/png"},
+            data=data,
+            timeout=60,
+        )
+        self._raise_for_status(resp, f"Ошибка загрузки скриншота выдачи для {run_id}")
         return resp.json()
 
-    def publish_note(self, row_id: str, note: str) -> None:
-        """Создаёт и публикует черновик с комментарием ('Реклама' или 'Продвинуто')."""
+    def upload_card_photo(self, row_id: str, photo_path: Path | str, source_url: str | None = None) -> dict:
+        path = Path(photo_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Файл фото карточки не найден: {path}")
+
+        headers = {"Content-Type": "application/octet-stream"}
+        if source_url:
+            headers["X-Photo-Source"] = source_url
+
+        data = path.read_bytes()
+        resp = self.session.post(
+            f"{self.base_url}/v1/cards/{row_id}/photos",
+            headers=headers,
+            data=data,
+            timeout=60,
+        )
+        self._raise_for_status(resp, f"Ошибка загрузки фото карточки для {row_id}")
+        return resp.json()
+
+    def publish_note(self, row_id: str, note_text: str) -> dict:
+        import uuid
         draft_id = str(uuid.uuid4())
-        r_create = requests.post(
+        resp_create = self.session.post(
             f"{self.base_url}/v1/cards/{row_id}/drafts",
-            headers={**self.headers, "Content-Type": "application/json"},
-            json={"draft_id": draft_id, "changes": {"note": note}},
-            timeout=20,
+            json={"draft_id": draft_id, "changes": {"note": note_text}},
+            timeout=30,
         )
-        if not r_create.ok:
-            raise RuntimeError(f"API {r_create.status_code} ({r_create.url}): {r_create.text}")
-        edit_version = r_create.json()["edit_version"]
+        self._raise_for_status(resp_create, f"Ошибка создания черновика для {row_id}")
+        edit_version = resp_create.json()["edit_version"]
 
-        r_pub = requests.post(
+        resp_pub = self.session.post(
             f"{self.base_url}/v1/drafts/{draft_id}/publish",
-            headers={**self.headers, "Content-Type": "application/json"},
             json={"edit_version": edit_version},
-            timeout=20,
+            timeout=30,
         )
-        if not r_pub.ok:
-            raise RuntimeError(f"API {r_pub.status_code} ({r_pub.url}): {r_pub.text}")
+        self._raise_for_status(resp_pub, f"Ошибка публикации пометки для {row_id}")
+        return resp_pub.json()
