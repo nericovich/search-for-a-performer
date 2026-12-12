@@ -51,6 +51,8 @@ curl -fsS -H "Authorization: Bearer $API_TOKEN" \
 
 Отправляйте одну попытку поиска по одному сценарию и площадке в `POST /v1/captures` с токеном `publisher`. Сохраните два UUID на стороне парсера. `batch_id` общий для партии на одну дату по Москве и один срез. `capture_id` уникален для фактической попытки, включая ошибочную. При повторной отправке одной попытки используйте тот же `capture_id` и те же данные.
 
+Определяйте дату партии по `collected_at` в часовом поясе `Europe/Moscow`. Если парсинг продолжается после полуночи, используйте новый `batch_id` для попыток, собранных в новый день. Попытки, собранные до полуночи, при повторной отправке сохраняют исходный `batch_id`.
+
 Подготовьте `capture.json` по примеру. Подставьте фактически собранные URL, запрос, дату, позиции и содержимое файлов. Поля `html` и `json_text` карточки — строки с исходным содержимым, включая пробелы и переносы строк.
 
 ```json
@@ -89,13 +91,18 @@ curl -fsS -H "Authorization: Bearer $API_TOKEN" \
 
 - `results[].position` — фактическое место на странице. `organic_top5[].position` — место среди органических результатов. Для `filled` укажите `result_position` показа с подтверждённым `is_ad: false`. Пропущенные места остаются `unknown`, а у подтверждённой пустой выдачи все пять мест получают `empty`.
 - Если карточку открыть не удалось, передайте её показ без блока `card`. Для попытки доступны статусы `ok`, `empty`, `load_error`, `parse_error` и `unknown`. `serp_html` и `serp_json` можно передать при их наличии. Лимит запроса — 64 МиБ JSON и до 500 показов.
-- Успешная первая отправка возвращает `201`, повтор той же попытки — `200` с теми же идентификаторами. Другие данные с тем же `capture_id` возвращают `409`. Для действительно новой попытки задайте новый UUID.
+- Успешная первая отправка возвращает `201`, повтор той же попытки — `200` с теми же идентификаторами. Для действительно новой попытки задайте новый `capture_id`.
+- При `409` проверьте поле `detail` ответа. `Batch ID is already in use for a different date or slice` означает, что попытка отклонена. Используйте `batch_id` для даты сбора и среза этой попытки и повторите отправку сохранённых данных с тем же `capture_id`. При `Capture ID already has a different payload` сверьте отправляемые данные с уже записанной попыткой.
 
 ```sh
-curl -fsS -H "Authorization: Bearer $API_TOKEN" \
+if curl --fail-with-body -sS -H "Authorization: Bearer $API_TOKEN" \
   -H 'Content-Type: application/json' --data-binary @capture.json \
-  "$BASE/v1/captures" > capture-result.json
-jq '{run_id, results, organic_top5}' capture-result.json
+  "$BASE/v1/captures" > capture-result.json; then
+  jq '{run_id, results, organic_top5}' capture-result.json
+else
+  jq -r '.detail // empty' capture-result.json >&2
+  false
+fi
 ```
 
 Для фото используйте `row_id` результата с заполненным `snapshot_id`. Например, для показа на позиции 2 его можно взять из ответа:
