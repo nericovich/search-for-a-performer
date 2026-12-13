@@ -24,5 +24,6 @@ node dashboard/build.ts --python python3 --workbook "$workbook" \
     "${options[@]}" > /dev/null
 python3 dashboard/agreed_report.py "$workbook" "$scratch/agreed.md"
 python3 dashboard/report.py "$scratch/data.json" "$output" \
+    --overview dashboard/сводка-api.md \
     --appendix dashboard/демо-S019.md --appendix "$scratch/agreed.md" \
     --appendix dashboard/проверка-журнала-S001.md

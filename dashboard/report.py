@@ -122,6 +122,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input',type=Path,help='JSON или HTML, сгенерированный dashboard/build.ts')
     parser.add_argument('output',type=Path,help='путь к отчёту Markdown')
+    parser.add_argument('--overview', type=Path, help='обзор API перед результатами по книге')
     parser.add_argument('--appendix', action='append', type=Path, default=[],
                         help='добавить готовый раздел Markdown; можно указать несколько раз')
     args=parser.parse_args()
@@ -133,6 +134,10 @@ def main():
         if not match: parser.error('в файле нет расчётных данных сборщика')
         data=json.loads(match.group(1))
     report = render(data)
+    if args.overview:
+        title, body = report.split('\n', 1)
+        overview = args.overview.read_text(encoding='utf-8').strip()
+        report = f'{title}\n\n{overview}\n\n## План S001–S024 и журнал S001 из ZIP\n{body}'
     if args.appendix:
         sections = [report.rstrip()]
         sections.extend(path.read_text(encoding='utf-8').strip() for path in args.appendix)
