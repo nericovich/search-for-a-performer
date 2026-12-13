@@ -18,18 +18,25 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / 'outputs/Качество_поиска_—_согласованная_разметка.xlsx'
 
 
-def download():
+def api_reader():
     token = os.environ.pop('API_TOKEN', None) or getpass.getpass('Токен чтения API: ')
     if not token or any(char.isspace() for char in token):
         raise ValueError('Проверьте токен API')
 
-    def request(endpoint):
+    def request(endpoint, raw=False):
         result = subprocess.run(
             ['curl', '-q', '-fsS', '--max-time', '35', '--retry', '2', '-H', '@-',
              'https://kazeev.ru/search-api/v1/' + endpoint],
             input=f'Authorization: Bearer {token}\n'.encode(), stdout=subprocess.PIPE, check=True,
         )
-        return json.loads(result.stdout)
+        return result.stdout if raw else json.loads(result.stdout)
+
+    return request
+
+
+def download(request=None):
+    if request is None:
+        request = api_reader()
 
     def identifiers(resource, field):
         ids = []
@@ -206,7 +213,7 @@ def render(captures, revisions):
         '### Первые пять позиций по журналу API',
         'Проверка команды от 13 декабря 2026 года выявила пометку «Продвинуто» у 478 из 490 позиций '
         'Авито в 96 из 98 успешных попыток. Для этих позиций журнал указывал `is_ad=false`. '
-        'Пока метки не сверены, таблица описывает данные журнала и не подтверждает органический порядок.',
+        'Эта таблица описывает исходный журнал до сверки HTML. Органический порядок рассчитан отдельно.',
         'Для каждого сценария на каждой площадке взят самый поздний запуск с `selected=true`. '
         'Каждая занятая позиция сверена с порядком, ID и признаком `is_ad=false` в показах. '
         f'Занятых мест — {selected_cards}. Выдач с готовым снимком — {screenshots}. '

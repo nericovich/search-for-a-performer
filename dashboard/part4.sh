@@ -23,7 +23,10 @@ node dashboard/build.ts --python python3 --workbook "$workbook" \
     --handler-dir "$scratch" --handler-source "$source_text" \
     "${options[@]}" > /dev/null
 python3 dashboard/agreed_report.py "$workbook" "$scratch/agreed.md"
+cat dashboard/сверка-позиций.md > "$scratch/overview.md"
+echo >> "$scratch/overview.md"
+cat dashboard/сводка-api.md >> "$scratch/overview.md"
 python3 dashboard/report.py "$scratch/data.json" "$output" \
-    --overview dashboard/сводка-api.md \
+    --overview "$scratch/overview.md" \
     --appendix dashboard/демо-S019.md --appendix "$scratch/agreed.md" \
     --appendix dashboard/проверка-журнала-S001.md
