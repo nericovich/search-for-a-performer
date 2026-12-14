@@ -146,15 +146,18 @@ class AcceptanceTest(unittest.TestCase):
                     f'<h3 data-shmid="profileAboutTitle">О себе</h3><div class="ui-markdown-text__v">'
                     f'<p>Описание {key}</p></div><a href="/profile/{key}/reviews/" data-shmid="allReviewsLink">'
                     'Отзывы</a></div>')
-        for keys, expected in [("AB", ("B", "Описание B")), ("AA", (None, None)), ("BB", (None, None))]:
-            (self.cards / "good.html").write_text("".join(block(k) for k in keys))
-            err = self.normalize(0)
-            row = json.loads((self.out / "cards.jsonl").read_text())
-            self.assertEqual((row["name"], row["description"]), expected)
-            self.assertEqual(row["profile_id"], "B")
-            self.assertTrue(row["source_search_term_matches_plan"])
-            if expected[0] is None:
-                self.assertIn("good.html", err)
+        for marker in ("data-shmid", "data-testid"):
+            for keys, expected in [("AB", ("B", "Описание B")), ("AA", (None, None)), ("BB", (None, None))]:
+                with self.subTest(marker=marker, keys=keys):
+                    html = "".join(block(k) for k in keys).replace("data-shmid", marker)
+                    (self.cards / "good.html").write_text(html)
+                    err = self.normalize(0)
+                    row = json.loads((self.out / "cards.jsonl").read_text())
+                    self.assertEqual((row["name"], row["description"]), expected)
+                    self.assertEqual(row["profile_id"], "B")
+                    self.assertTrue(row["source_search_term_matches_plan"])
+                    if expected[0] is None:
+                        self.assertIn("good.html", err)
 
     def test_avito_uses_listing_without_seller_id(self):
         self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123?from=5")
