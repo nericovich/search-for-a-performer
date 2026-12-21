@@ -1,3 +1,4 @@
+import { httpUrl, providerId } from '../card_normalization/provider_id.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -68,6 +69,7 @@ function comparable(left: Metrics, right: Metrics) {
             || left.search_filters === right.search_filters);
 }
 
+// Compare calendar dates recorded at collection, independent of the host timezone.
 function repeatInWindow(firstDate: string | null, repeatDate: string | null) {
     if (!firstDate || !repeatDate) return false;
     const days = (Date.parse(repeatDate) - Date.parse(firstDate)) / 86_400_000;
@@ -100,29 +102,6 @@ function readJsonl<T>(file?: string): T[] {
             throw new Error(`${file}:${i + 1}: ${error}`);
         }
     });
-}
-
-function httpUrl(value?: string | null) {
-    if (!value) return null;
-    try {
-        const url = new URL(value);
-        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
-    } catch {
-        return null;
-    }
-}
-
-function providerId(platform: string, card?: Card, row?: Markup) {
-    const url = httpUrl(card?.url ?? row?.url);
-    if (platform === 'Профи.ру') {
-        return card?.profile_id || (url && /(^|\.)profi\.ru$/u.test(url.hostname)
-            ? url.searchParams.get('profileId') : null);
-    }
-    if (platform === 'Авито Услуги') return card?.seller_id || null;
-    if (platform === 'Яндекс Исполнители' && url && /(^|\.)yandex\.ru$/u.test(url.hostname)) {
-        return url.pathname.match(/^\/profile\/[^/]+-(\d+)\/?$/u)?.[1] ?? null;
-    }
-    return null;
 }
 
 function classify(row: PilotSlot | undefined, scenario: Scenario) {
@@ -273,6 +252,7 @@ function analyze(book: Book, observations: Observation[], cards: Card[], archive
             };
         };
 
+        // Each comparison uses the common cohort for exactly the two sides displayed.
         const platformsCompared = slices.flatMap(slice => platforms.flatMap((left, i) =>
             platforms.slice(i + 1).map(right => ({
                 slice, names: [left, right],
@@ -424,7 +404,7 @@ function main() {
     })() : null;
     const safeJson = JSON.stringify({ ...data, handler, pilot: pilotReviews(book, values.pilot), benchmarks: [...benchmarks(values.benchmarks), ...(handler?.timings ?? [])] }).replaceAll('<', '\\u003c');
     const html = values.format === 'json' ? safeJson + '\n'
-        : readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('const data = null;', () => `const data = ${safeJson};`);
+        : readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace('/* DASHBOARD_DATA */', () => safeJson);
     const target = resolve(values.output);
     mkdirSync(dirname(target), { recursive: true });
     const temporary = `${target}.${process.pid}.tmp`;

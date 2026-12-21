@@ -1,0 +1,18 @@
+[Unit]
+Description=Search Quality API tunnel to HOME
+Wants=network-online.target
+After=network-online.target wg-quick@vpn-home.service
+
+[Service]
+DynamicUser=yes
+LoadCredential=identity:/etc/search-quality-gateway/id_ed25519
+ExecStart=/usr/bin/ssh -F /dev/null -NT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/search-quality-gateway/known_hosts -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i %d/identity -L 127.0.0.1:18765:127.0.0.1:18765 neri@10.77.65.2
+Restart=always
+RestartSec=5s
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

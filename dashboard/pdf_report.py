@@ -1,230 +1,563 @@
-"""Rebuild the fixed 13 December demo from the workbook and sanitized attempt log."""
+"""Снимок на 20 декабря 2026 года. Офлайн-сборка дашборда из тех же данных, что и Markdown."""
+
 import argparse
-import csv
-import json
 import os
-from collections import Counter
 from pathlib import Path
+from december import DAYS, SITES, TYPES, Report, compare
+from december_report import timing
+from part4_report import bounds, pct
+
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import HexColor
 from reportlab.pdfbase import pdfmetrics as fm
 from reportlab.pdfbase.ttfonts import TTFont
-from agreed_report import analyze
-from api_report import BOOK, ROOT
-from part4_report import bounds
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('output', type=Path, nargs='?', default=Path('search-quality-demo.pdf'))
+parser.add_argument("output", type=Path, nargs="?", default=Path("search-quality-demo.pdf"))
 args = parser.parse_args()
 fonts = [
-    (Path(os.environ.get('PDF_FONT_DIR', '/System/Library/Fonts/Supplemental')), 'Arial.ttf', 'Arial Bold.ttf'),
-    (Path('C:/Windows/Fonts'), 'arial.ttf', 'arialbd.ttf'),
-    (Path('/usr/share/fonts/truetype/liberation2'), 'LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'),
+    (
+        Path(os.environ.get("PDF_FONT_DIR", "/System/Library/Fonts/Supplemental")),
+        "Arial.ttf",
+        "Arial Bold.ttf",
+    ),
+    (Path("C:/Windows/Fonts"), "arial.ttf", "arialbd.ttf"),
+    (
+        Path("/usr/share/fonts/truetype/liberation2"),
+        "LiberationSans-Regular.ttf",
+        "LiberationSans-Bold.ttf",
+    ),
 ]
 for folder, regular, bold in fonts:
     if (folder / regular).is_file() and (folder / bold).is_file():
-        fm.registerFont(TTFont('A', str(folder / regular)))
-        fm.registerFont(TTFont('B', str(folder / bold)))
+        fm.registerFont(TTFont("A", str(folder / regular)))
+        fm.registerFont(TTFont("B", str(folder / bold)))
         break
 else:
-    parser.error('Укажите PDF_FONT_DIR с файлами Arial.ttf и Arial Bold.ttf или установите Liberation Sans.')
+    parser.error(
+        "Укажите PDF_FONT_DIR с файлами Arial.ttf и Arial Bold.ttf или установите Liberation Sans."
+    )
 
-rows,scenarios,_,final,_=analyze(BOOK)
-with (ROOT / 'outputs/search-positions-2026-12-13.csv').open(encoding='utf-8-sig') as source:
-    table = list(csv.DictReader(source))
-for item in table:
-    for key in ('first', 'last', 'visible', 'filled', 'unknown', 'promoted', 'graded'):
-        item[key] = int(item[key]) if item[key] else None
-audit = json.loads((ROOT / 'outputs/search-audit.json').read_text(encoding='utf-8'))
-sites=['Яндекс Исполнители','Профи.ру','Авито Услуги']
-first=[r for r in table if r['first']]
-last=[r for r in table if r['last']]
-assert len(last)==len(first)==288 and len(table)==297
-av=[r for r in table if r['platform']==sites[2] and r['status']=='ok']
-assert len(av)==98 and sum(i['promoted'] for i in av)==478
-assert sum(r['filled'] for r in av if r['promoted'])==1
-assert sum(r['visible'] for r in last)==1440 and sum(r['filled'] for r in last)==971
-assert sum(r['unknown'] for r in last)==469 and sum(r['filled']==5 for r in last)==194
-assert sum(r['visible'] for r in first)==1415 and sum(r['status']=='empty' for r in first)==5
-assert sum(r['status']=='empty' for r in last)==0
-assert not any(r['graded'] for r in table)
-assert {r['scenario']:r['filled'] for r in last if r['platform']==sites[2] and r['filled']} == {
-    'S031':1, 'S054':5, 'S060':5
+r = Report()
+r.validate_snapshot()
+sites = SITES
+labels = r.final
+dest = args.output
+dest.parent.mkdir(exist_ok=True, parents=True)
+W, H = 660, 830
+cv = Canvas(str(dest), pagesize=(W, H), invariant=1)
+cv.setTitle("Качество поиска | Проверка оценок Qwen за декабрь 2026")
+ink = "#142E44"
+muted = "#455E70"
+teal = "#006E68"
+pale = "#E9F5F2"
+line = "#DDE6EB"
+amber = "#A04714"
+
+
+def text(x, y, t, z=11, b=False, col=ink, right=False, limit=None):
+    t = str(t)
+    font = "B" if b else "A"
+    if limit and fm.stringWidth(t, font, z) > limit:
+        z = min(z, limit * z / fm.stringWidth(t, font, z))
+    if z < 8:
+        raise ValueError(f"Текст не помещается: {t}")
+    cv.setFillColor(HexColor(col))
+    cv.setFont(font, z)
+    (cv.drawRightString if right else cv.drawString)(x, H - y, t)
+
+
+def box(x, y, w, h, col):
+    cv.setFillColor(HexColor(col))
+    cv.rect(x, H - y - h, w, h, stroke=0, fill=1)
+
+
+def header(n, title, desc):
+    box(36, 29, 25, 4, teal)
+    text(
+        36,
+        53,
+        "КАЧЕСТВО ПОИСКА     /     ЧАСТЬ 4                                     ДЕКАБРЬ 2026",
+        10,
+        1,
+        teal,
+    )
+    text(624, 53, "ВЕРСИЯ 5  /  ПО 20.12.2026", 10, 1, teal, 1)
+    text(36, 96, title, 28, 1, ink, limit=588)
+    text(36, 121, desc, 12, False, muted, limit=588)
+    box(36, 784, 588, 1, line)
+    text(
+        36,
+        805,
+        "Источники — API проекта, сохранённые HTML и согласованная разметка команды",
+        9,
+        0,
+        muted,
+    )
+    text(624, 805, f"{n} / 8", 10, 1, teal, 1)
+
+
+def trow(y, values, widths, bg=None, th=False, h=28, left=(0,), bold=()):
+    assert sum(widths) == 588 and len(values) == len(widths)
+    if bg:
+        box(36, y, 588, h, bg)
+    x = 36
+    for j, (s, w) in enumerate(zip(values, widths)):
+        text(
+            x + 8 if j in left else x + w - 8,
+            y + h / 2 + 3.6,
+            s,
+            10 if th else 11,
+            th or j in bold,
+            "#FFFFFF" if th else (teal if j in bold else ink),
+            j not in left,
+            w - 15,
+        )
+        x += w
+    box(36, y + h - 0.7, 588, 0.7, line)
+
+
+def body(y, lines):
+    for j, t in enumerate(lines):
+        text(36, y + j * 18, t, 11, 0, muted, limit=585)
+
+
+def plot(v, y):
+    box(195, y - 10, 250, 10, line)
+    box(195, y - 10, 250 * v, 10, teal)
+
+
+def short(s):
+    return s.replace("Яндекс Исполнители", "Яндекс").replace("Авито Услуги", "Авито")
+
+
+def grid(rows, y):
+    widths = [124, 91, 51, 111, 118, 93]
+    trow(
+        y,
+        ["Площадка", "Декабрь", "N", "Точность@5", "Есть ответ", "unknown"],
+        widths,
+        ink,
+        True,
+        left=(0, 1),
+    )
+    for j, (p, d, n, prec, success, u) in enumerate(rows):
+        trow(
+            y + 28 * (j + 1),
+            [short(p), d.split(" ")[0], n, prec, success, u],
+            widths,
+            pale if (j // 3) % 2 else None,
+            left=(0, 1),
+            bold=(3,),
+        )
+
+
+def metrics(values):
+    for j, (value, caption) in enumerate(values):
+        x = [36, 236, 438][j]
+        text(x, 172, value, 25, 1, teal)
+        text(x, 192, caption, 10, 0, muted, limit=184)
+
+
+def note(y, ttl, lines):
+    box(36, y, 588, 40 + len(lines) * 17, pale)
+    text(48, y + 21, ttl, 12, 1, teal, limit=561)
+    for j, line0 in enumerate(lines):
+        text(48, y + 41 + j * 17, line0, 10.6, False, ink, limit=560)
+
+
+def sub(y, t):
+    text(36, y, t, 16, 1, ink, limit=585)
+
+
+def tag(x, y, w, h, t, bg, fg):
+    box(x, y, w, h, bg)
+    text(x + (w - fm.stringWidth(t, "B", 10)) / 2, y + h / 2 + 3.4, t, 10, 1, fg)
+
+
+header(
+    1,
+    "Точность органического топ-5",
+    "Ремонт стиральных машин в Санкт-Петербурге. Предварительные оценки Qwen 3.5 9B за декабрь.",
+)
+metrics(
+    [
+        ("5 060", "карточек за декабрь"),
+        ("1 008", "выбрано выдач после повторов"),
+        ("678", "выдач с подтверждённым топ-5"),
+    ]
+)
+grid([r.summary(d, p) for p in sites for d in DAYS], 216)
+text(36, 529, "Как читать таблицу", 16, 1)
+body(
+    555,
+    [
+        "N — число сценариев с подтверждённым порядком и совпадением фактического запроса с планом.",
+        "Точность@5 — доля точных ответов среди пяти мест. «Есть ответ» — доля сценариев хотя бы с одним",
+        "точным ответом. Для точного ответа нужны оценка услуги 2 и подтверждение условия, если оно задано.",
+        "В столбце unknown показаны карточки хотя бы с одной неопределённой оценкой из всех учтённых.",
+    ],
+)
+body(
+    645,
+    [
+        "Левая граница учитывает только подтверждённые моделью совпадения. Правая допускает совпадение,",
+        "когда ему мешает лишь unknown. Пустое место даёт 0. Неизвестный ранг исключает выдачу целиком.",
+        "Диапазон отражает неопределённость оценок модели, а не статистическую погрешность.",
+    ],
+)
+box(36, 709, 588, 53, pale)
+text(
+    48,
+    731,
+    "У Авито в каждом сборе только две пригодные выдачи. Общий рейтинг ненадёжен.",
+    11,
+    1,
+    teal,
+)
+text(
+    48,
+    748,
+    "Сопоставление на одних и тех же сценариях за три периода приведено на следующей странице.",
+    10,
+    0,
+    muted,
+)
+cv.showPage()
+
+header(
+    2,
+    "Что меняется при повторном поиске",
+    "Одни и те же сценарии во всех трёх сборах. Между первым и последним прошло 8–9 календарных дней.",
+)
+grid([r.summary(d, p, r.common[p]) for p in sites for d in DAYS], 147)
+sub(458, "Какие выдачи вошли в расчёт")
+widths = [139, 92, 98, 84, 86, 89]
+trow(476, ["Декабрь", "Попытки", "Пустые¹", "Выбрано", "Ранг неясен", "Учтено"], widths, ink, True)
+for j, d in enumerate(DAYS):
+    runs = [v for v in r.runs if v["period"] == d]
+    n = sum(k[0] == d for k in r.chosen)
+    used = sum(k[0] == d for k in r.scores)
+    trow(
+        504 + j * 28,
+        [d, len(runs), sum(v["status"] == "empty" for v in runs), n, n - used, used],
+        widths,
+        pale if j == 1 else None,
+        bold=(5,),
+    )
+body(
+    609,
+    [
+        "¹ Среди 1 022 попыток было 10 пустых. Для каждого запроса на каждой площадке взята последняя",
+        "отмеченная в журнале попытка за период. После повторов коротких, пустых и недоступных выдач нет.",
+        "Все 330 выдач с неясным порядком относятся к Авито. Пометка «Продвинуто» не подтверждает органику.",
+        "Для сравнения трёх площадок остаются только S054 и S060. Оба запроса относятся к общим услугам.",
+    ],
+)
+note(
+    692,
+    "У Яндекса и Профи.ру совпадают 96 сценариев S025–S120",
+    [
+        "На Яндексе нижняя граница точности изменилась с 32,1% до 37,5%. Диапазоны перекрываются.",
+        "На Профи.ру она снизилась с 13,1% до 1,0%. При интерпретации важны оговорки на стр. 4.",
+    ],
+)
+cv.showPage()
+
+for j, p in enumerate(sites[:2]):
+    header(
+        3 + j,
+        p + " по типам запросов",
+        "Все доступные сценарии за каждый период. Оценки Qwen. В каждой учтённой выдаче пять позиций.",
+    )
+    widths = [172, 55, 121, 125, 115]
+    for seq, d in enumerate(DAYS):
+        y = 157 + seq * 178
+        sub(y, d + " декабря")
+        trow(y + 13, ["Тип запроса", "N", "Точность@5", "Есть ответ", "unknown"], widths, ink, True)
+        for k, typ in enumerate(TYPES):
+            row = r.by_type(d, p, typ)
+            trow(
+                y + 41 + k * 28, [typ, row[3], *row[8:]], widths, pale if k % 2 else None, bold=(2,)
+            )
+    if not j:
+        note(
+            686,
+            "Выезд и другие ограничения часто остаются без подтверждения",
+            [
+                "20 декабря модель нашла точный ответ на 11 из 24 запросов с ограничением. В 76 из 120 карточек",
+                "есть неопределённость. Если все допустимые совпадения подтвердятся, ответ будет у всех 24 запросов.",
+            ],
+        )
+    else:
+        note(
+            678,
+            "Ограничение сравнения на Профи.ру",
+            [
+                "20 декабря точный ответ найден в 1 из 30 сценариев с конкретной операцией. Введённый запрос верен,",
+                "но поле searchTerm в ссылках отличается от него у 280 из 480 карточек первого сбора. В двух следующих",
+                "сборах поля нет у 595 и 600 карточек из 600. Нужна проверка рубрик, прежде чем объяснять снижение.",
+            ],
+        )
+    cv.showPage()
+header(
+    5,
+    "Проверка 17 спорных карточек",
+    "Архив за 26 ноября. Оценки Qwen из API сопоставлены с согласованной разметкой команды.",
+)
+a = r.matches
+for j, (name, v, tot) in enumerate(
+    zip(["Услуга", "Условие «На дому»", "Все нужные поля"], a, [45, 15, 45])
+):
+    y = 168 + j * 38
+    text(36, y, name, 12, 1)
+    plot(v / tot, y)
+    text(535, y, f"{v} из {tot}", 12, 0, ink, 1)
+    text(624, y, pct(v / tot), 14, 1, teal, 1)
+body(
+    274,
+    [
+        "В 17 из 45 карточек различается услуга, условие или оба поля. Для этих 17 случаев ИИ повторно",
+        "оценил сохранённые страницы. Согласованные оценки команды остались без изменений.",
+    ],
+)
+sub(334, "С кем совпала повторная оценка ИИ")
+x = 36
+for title, v, bg in [("С командой", 9, teal), ("С Qwen", 7, ink), ("Иная", 1, amber)]:
+    w = 588 * v / 17
+    tag(x, 352, w - 1, 31, (title + "   " if v > 1 else "") + str(v), bg, "#FFFFFF")
+    x += w
+body(405, ["В одном случае повторная оценка отличается от обеих исходных оценок."])
+sub(446, "Три примера из архива")
+ww = [120, 101, 94, 83, 86, 104]
+trow(
+    462,
+    ["Карточка", "Площадка", "Команда", "Qwen", "Сверка ИИ", "Результат"],
+    ww,
+    ink,
+    True,
+    left=(0, 1),
+)
+for j, i in enumerate(["S002-1-1-1", "S004-1-2-4", "S007-1-4-3"]):
+    trow(
+        490 + 28 * j,
+        [
+            i,
+            short(r.cards[i]["platform"]),
+            r.final[i]["service"],
+            r.labels[i]["service"],
+            r.review[i]["service"],
+            ["С Qwen", "Иная оценка", "С командой"][j],
+        ],
+        ww,
+        pale if j == 1 else None,
+        left=(0, 1),
+        bold=(4,),
+    )
+body(
+    601,
+    [
+        "S002. В каталоге Яндекса есть отдельная строка «Диагностика стиральных машин».",
+        "S004. В прайсе Профи.ру есть установка. В отзыве о том же мастере сказано, что подключение прошло",
+        "успешно. Повторная оценка учитывает этот отзыв как подтверждение работы.",
+        "S007. В прайсе Авито указана «Замена сливного насоса».",
+    ],
+)
+note(
+    676,
+    "Таблицы A и B не подтверждают независимую разметку",
+    [
+        "Из 119 строк в обеих таблицах заполнены одни и те же 45. Совпали 30 пар из 45.",
+        "В разборе ошибок A указана как оценка ассистента, B восстановлена из отчёта.",
+        "Для отдельной декабрьской выборки готовы бланки на 320 и 80 карточек. Их нужно заполнить независимо.",
+    ],
+)
+cv.showPage()
+header(
+    6,
+    "Проверка 36 новых карточек",
+    "Декабрь 2026 года. Сравнение оценок Qwen с отдельной проверкой исходных страниц с помощью ИИ.",
+)
+metrics(
+    [
+        ("26 из 36", "совпали все нужные поля"),
+        ("29 из 36", "совпала услуга"),
+        ("14 из 18", "совпало условие"),
+    ]
+)
+sub(236, "Совпадения по площадкам")
+ww = [156, 88, 103, 112, 129]
+trow(254, ["Площадка", "Карточек", "Услуга", "Условие", "Все поля"], ww, ink, True)
+for j, p in enumerate(sites):
+    ids = [i for i in r.new if r.cards[i]["platform"] == p]
+    a, b, c = compare(ids, r.review, r.labels)
+    assert len(ids) == 12 and sum(bool(r.labels[i]["condition"]) for i in ids) == 6
+    trow(
+        282 + 28 * j,
+        [p, 12, f"{a} из 12", f"{b} из 6", f"{c} из 12"],
+        ww,
+        pale if j == 1 else None,
+        bold=(4,),
+    )
+body(
+    392,
+    [
+        "В каждом из трёх сборов на каждой площадке отобраны две карточки с условием и две без него.",
+        "Сценарии не повторяются. Отбор по ID не учитывал оценки Qwen или рекламный статус.",
+        "Поэтому в проверку могли попасть карточки, исключённые из органического топ-5.",
+    ],
+)
+sub(477, "Три примера из 10 расхождений")
+for j, (title, lines) in enumerate(
+    [
+        (
+            "S097   /   Профи.ру, 12 декабря",
+            [
+                "В одной анкете есть «Подключение стиральных машин» и «Установка встраиваемых стиральных машин».",
+                "Qwen дал 0 и unknown. По двум строкам прайса повторная оценка — 2 и «да».",
+            ],
+        ),
+        (
+            "S032   /   Авито, 20 декабря",
+            [
+                "Запрос — замена датчика уровня воды. В прайсе есть «Замена прессостата» от 3 000 рублей.",
+                "У одной детали два названия. Оценка Qwen — 1, повторная — 2.",
+            ],
+        ),
+        (
+            "S077   /   Яндекс, 20 декабря",
+            [
+                "В каталоге есть ремонт стиральных машин, но мастер пишет, что ремонтирует только холодильники.",
+                "Qwen оценил услугу на 2. Из-за противоречия повторная оценка — unknown.",
+            ],
+        ),
+    ]
+):
+    y = 504 + j * 64
+    text(36, y, title, 11, 1, teal)
+    body(y + 18, lines)
+note(
+    691,
+    "72,2% — доля совпадений двух оценок ИИ",
+    [
+        "Это 26 совпадений из 36. Для декабрьской выборки нет независимой разметки человека.",
+        "На стр. 5 другая выборка и другой источник сравнения. Эти доли не показывают динамику точности.",
+    ],
+)
+cv.showPage()
+header(
+    7,
+    "S019. Услуга и выезд на дом",
+    "«Замена сливного насоса стиральной машины на дому». Санкт-Петербург, 26 ноября 2026 года.",
+)
+metrics(
+    [
+        ("9 из 15", "точных ответов по разметке"),
+        ("3 из 3", "площадок дали точный ответ"),
+        ("2 из 15", "ответов с неопределённостью"),
+    ]
+)
+sub(235, "Пять сохранённых карточек каждой площадки")
+cols = {
+    (1, 1): ("точно", teal, "#FFFFFF"),
+    (0, 0): ("частично", "#DFEAF1", ink),
+    (0, 1): ("unknown", "#FFEDDC", amber),
 }
-assert sum(bool(r['promoted']) for r in av)==96
-assert audit['profi']==dict(cards=485, names=484, descriptions=466, missing_about=18, unresolved=1)
-assert audit['retries'][sites[0]+' S025']==dict(common=2, total=8, jaccard=0.25)
-assert audit['retries'][sites[1]+' S063']==dict(common=5, total=5, jaccard=1.0)
-for site, count in zip(sites[:2], [44, 27]):
-    assert audit['providers'][site]==dict(unique=count, repeated=0)
-totals = Counter(dict(zip(sites, [155, 160, 160])))
-for attempt in table:
-    totals[attempt['platform']] += attempt['visible']
-assert [totals[s] for s in sites] == [640, 645, 650]
-present = dict(zip(sites,[622,645,635]))
-def pct(n,d):
- return f'{100*n/d:.1f}'.replace('.0','').replace('.',',')+'%'
-out = str(args.output)
-W,H=640,820
-c=Canvas(out,pagesize=(W,H))
-c.setTitle('Качество поиска мастеров в Санкт-Петербурге')
-c.setAuthor('Команда исследования качества поиска')
-ink='#142F3A'; muted='#445C68'; teal='#006B5E'; green='#007C68';yellow='#F0B342';gray='#DBE5EB';pale='#E9F5F1'
-def box(x,y,w,h,col,rad=0):
- c.setFillColor(HexColor(col));c.roundRect(x,H-y-h,w,h,rad,fill=1,stroke=0)
-def text(x,y,s,size=13,font='A',col=ink,align='left',maxwidth=None):
- w=fm.stringWidth(s,font,size)
- if maxwidth: assert w<maxwidth,(s,w,maxwidth)
- assert x+w*(align=='left')<620,(s,w)
- c.setFont(font,size);c.setFillColor(HexColor(col))
- {'left':c.drawString,'right':c.drawRightString,'center':c.drawCentredString}[align](x,H-y,s)
-def head(i,title,source):
- box(0,0,W,7,teal)
- text(34,40,'САНКТ-ПЕТЕРБУРГ    /    РЕМОНТ СТИРАЛЬНЫХ МАШИН',11,'B',teal)
- text(606,40,'Демо   •   13.12.2026   /   Версия 3',11,'A',muted,'right')
- text(34,88,title,30,'B')
- box(34,767,572,1,gray)
- text(34,791,source,10,'A',muted)
- text(606,791,str(i)+' / 4',11,'B',teal,'right')
-def kpis(items):
- for i,(n,title) in enumerate(items):
-  x=34+i*194
-  box(x,160,184,80,teal if not i else '#F0F5F5',9)
-  text(x+13,196,n,26,'B',ink if i else '#FFFFFF')
-  text(x+13,221,title,12,'A',muted if i else '#FFFFFF',maxwidth=162)
-def note(y,header,lines):
- box(34,y,572,39+len(lines)*18,pale,9)
- text(48,y+24,header,14,'B',teal)
- for j,line in enumerate(lines):text(48,y+46+j*18,line,12.5,maxwidth=545)
-head(1,'Качество поиска мастеров','Источник — согласованная разметка S019, первый срез от 26.11.2026.')
-text(34,118,'«Замена сливного насоса стиральной машины на дому»',17,'B',teal)
-text(34,140,'S019   /   Один запрос, три площадки, по пять сохранённых карточек',13,'A',muted)
-kpis([('9 из 15','точных ответов'),('3 из 3','площадок дали ответ'),('2 из 15','неопределённых оценок')])
-text(34,279,'У каждой площадки по три точных ответа',19,'B')
-text(34,307,'Площадка',12,'B',muted)
-text(330,307,'Позиция карточки',12,'B',muted,'center')
-text(604,307,'Доля точных',12,'B',muted,'right')
-for j,site in enumerate(sites):
- a=sorted((r['Позиция'],bounds(final[r['ID строки']])) for r in rows if r['ID строки'].startswith('S019-1-') and r['Площадка']==site)
- lo=sum(x[0] for _,x in a)*20;hi=sum(x[1] for _,x in a)*20
- assert lo==60 and hi==[80,60,80][j]
- y=320+j*46
- text(34,y+23,site,13,'B')
- for i,(pos,(l,h)) in enumerate(a):
-  x=201+i*53
-  box(x,y,47,35,green if l else yellow if h else gray,5)
-  text(x+23.5,y+23,str(pos),14,'B','#FFFFFF' if l else ink,'center')
- text(604,y+24,(f'{lo}–{hi}%' if hi>lo else f'{lo}%'),17,'B',teal,'right')
-for x,color,name in [(34,green,'Точное совпадение'),(212,gray,'Частичное'),(365,yellow,'Недостаточно данных')]:
- box(x,470,11,11,color,2);text(x+17,480,name,12)
-text(34,510,'Точный ответ подтверждает и замену насоса, и выезд на дом. Нижняя граница',13)
-text(34,529,'учитывает такие ответы. Верхняя добавляет возможные совпадения с оценкой unknown.',13)
-note(554,'Почему у Яндекса на четвёртой позиции стоит «неизвестно»',[
-'В каталоге есть замена насоса, но выезд указан для электромонтажа. Предлагаем',
-'выше показывать мастеров, которые подтвердили выезд по запрошенной услуге.',
-'В эксперименте сравним точность первых пяти позиций и долю пустых выдач.'])
-text(34,687,'Ограничения сравнения',15,'B')
-for i,s in enumerate(['Порядок карточек после исключения рекламы не подтверждён. В ссылках Профи.ру',
-'нет слов «на дому». Сопоставимость массового сбора разобрана на стр. 2.']):text(34,711+i*19,s,13,'A',muted)
-c.showPage()
-head(2,'Где подтверждён порядок выдачи','Источники — журнал API, 98 страниц Авито и правила определения органического порядка команды.')
-text(34,118,'Последняя попытка по каждой паре «сценарий × площадка»',16,'B',teal)
-text(34,140,'Для 96 запросов на каждой площадке сохранено по пять видимых карточек.',13,'A',muted)
-kpis([('194 из 288','полных топ-5'),('971 из 1 440','подтверждено мест'),('469','мест с неясным рангом')])
-text(34,274,'Сколько органических мест можно учитывать',18,'B')
-text(34,305,'Площадка',12,'B',muted)
-text(438,305,'Мест из 480',12,'B',muted,'right')
-text(603,305,'Полных топ-5 из 96',12,'B',muted,'right')
-for j,site in enumerate(sites):
- group=[r for r in last if r['platform']==site]
- n=sum(r['filled'] for r in group)
- full=sum(r['filled']==5 for r in group)
- y=332+35*j
- text(34,y,site,13,'B')
- box(196,y-11,181,12,gray)
- box(196,y-11,181*n/480,12,green)
- text(438,y,str(n),14,'B',teal,'right')
- text(603,y,str(full),14,'B',ink,'right')
-text(34,432,'У Авито полностью подтверждены S054 и S060. В S031 подтверждено только первое',13)
-text(34,450,'место. В остальных 93 выдачах порядок не установлен. Карточки в них есть.',13)
-box(34,472,572,144,'#FFF4DB',9)
-text(48,497,'Авито   /   Все успешные попытки, включая повторы',15,'B')
-text(48,541,pct(sum(r['promoted'] for r in av),490),27,'B','#874600')
-text(48,565,'478 из 490 позиций',11,'B','#874600')
-for i,s in enumerate([
- 'В 96 из 98 выдач есть пометка «Продвинуто». Она оставляет',
- 'рекламный статус неизвестным. С первой такой позиции',
- 'органический порядок не подтверждён.',
- 'В этих 96 выдачах подтверждено одно место. Ещё две',
- 'выдачи без пометки дают по пять мест. Всего — 11.']):
- text(200,522+i*18,s,12.5,maxwidth=395)
-text(34,650,'Почему общая точность пока не рассчитана',16,'B')
-for i,s in enumerate([
- 'В исходном журнале Авито все 490 показов отмечены как нерекламные. Для расчёта',
- 'мы сверили их с HTML выдач. Для Яндекса и Профи.ру использовали журнал API.',
- 'В API нет опубликованных оценок релевантности новых карточек. Для сравнения',
- 'площадок нужны оценки на общих запросах и сопоставимые органические позиции.']):
- text(34,676+19*i,s,13,'A',muted)
-c.showPage()
-head(3,'Что изменили повторные попытки','Источники — журнал API по S025–S120 и правила сопоставления ID из ветки integration.')
-text(34,118,'Массовый сбор   /   11–12 декабря 2026 года',17,'B',teal)
-text(34,140,'96 сценариев на трёх площадках. Обе даты относятся к одному сбору.',13,'A',muted)
-kpis([('288','пар «запрос × площадка»'),('297','попыток сбора'),('1 460','сохранённых карточек')])
-text(34,277,'После повторных попыток пустых выдач не осталось',18,'B')
-text(34,302,'Один столбец — один сценарий. Слева направо идут S025–S120.',13,'A',muted)
-for i,s in enumerate(sites):
- g=sorted([r for r in first if r['platform']==s],key=lambda r:r['scenario'])
- y=321+i*52
- text(34,y+14,s,12.5,'B')
- n=sum(r['status']=='empty' for r in g)
- text(605,y+14,str(n)+' из 96 пустых',12,'B',ink,'right')
- for k,r in enumerate(g):
-  box(34+k*5.96,y+23,4.7,13,green if r['visible']==5 else yellow,1)
-for x,col,t in [(34,green,'Пять видимых карточек'),(212,yellow,'Пустая выдача при первой попытке')]:
- box(x,486,11,11,col,2);text(x+17,496,t,12)
-for i,line in enumerate([['Попытка','По 5 карточек','Пустые','Позиций','Доля пустых'],['Первая','283','5','1 415','1,74%'],['Последняя','288','0','1 440','0%']]):
- y=519+34*i
- box(34,y,572,33,'#EEF4F4' if not i else '#F8FAFA')
- for j,(x,s) in enumerate(zip([44,245,342,455,594],line)):
-  text(x,y+21,s,12,'B' if not i or not j else 'A',ink,'right' if j else 'left')
-note(636,'Как меняется состав за несколько минут',[
-'В двух запусках S025 на Яндексе совпали 2 из 8 уникальных мастеров. Индекс',
-'Жаккара равен 0,25. У Профи.ру в S063 совпали все 5 мастеров, индекс равен 1.',
-'Между попытками прошло около 15 и 3 минут соответственно. Для вывода',
-'о динамике по дням нужны отдельные сборы на тех же сценариях.'])
-c.showPage()
-head(4,'Проверка данных по площадкам','Источники — API проекта и HTML анкет. Наличие ID в полях нормализатора — по сверке команды.')
-text(34,118,'Архив и массовый сбор   /   S001–S120',17,'B',teal)
-text(34,140,'В архиве 475 карточек, в новом сборе — 1 460 с учётом повторных попыток.',13,'A',muted)
-kpis([('120','сценариев'),('403','попытки поиска'),('1 935','сохранённых карточек')])
-text(34,276,'ID исполнителя есть у 98,3% карточек',19,'B')
-text(34,303,'Площадка',12,'B',muted)
-text(310,303,'С ID / всего',12,'B',muted,'right')
-text(406,303,'Без ID',12,'B',muted,'right')
-text(603,303,'Доля с ID',12,'B',muted,'right')
-for i,(site,key) in enumerate(zip([sites[1],sites[0],sites[2]],['profile_id','seoid в каталоге услуг','seller_id'])):
- y=327+i*54
- n,d=present[site],totals[site]
- text(34,y,site,13,'B')
- text(34,y+17,key,11,'A',muted)
- text(310,y+7,f'{n} / {d}',14,'A',ink,'right')
- text(406,y+7,str(d-n),14,'A',ink,'right')
- box(426,y-3,106,10,gray)
- box(426,y-3,106*n/d,10,green)
- text(603,y+7,pct(n,d),14,'B',teal,'right')
- box(34,y+27,572,1,gray)
-box(34,471,572,43,pale,6)
-text(45,498,'Все площадки',14,'B',teal)
-text(310,498,'1 902 / 1 935',14,'B',ink,'right')
-text(406,498,str(sum(totals.values())-sum(present.values())),14,'B',ink,'right')
-text(603,498,pct(sum(present.values()),sum(totals.values())),16,'B',teal,'right')
-text(34,537,'У Авито ID объявления есть у всех 650 карточек. Для сопоставления мастеров нужен',13)
-text(34,556,'ID продавца. Карточки без ID нельзя автоматически считать новыми исполнителями.',13)
-text(34,585,'В 96 последних пятёрках на каждой площадке по ID из ссылок найдено 44 разных',13)
-text(34,604,'мастера на Яндексе и 27 на Профи.ру. Внутри каждой пятёрки повторов нет.',13)
-note(628,'Профи.ру   /   Проверка 485 новых карточек по HTML',[
-'Имя подтвердилось у 484 карточек (99,8%), описание — у 466 (96,1%).',
-'В 18 анкетах отсутствует раздел «О себе». Ещё одну анкету не удалось',
-'однозначно связать с ID профиля. Эти поля остаются пустыми.',
-'По отчёту команды обновлены 97 выдач Профи.ру и 96 выдач Авито.'])
-c.showPage();c.save()
+for j, (site, num) in enumerate([("Яндекс Исполнители", 1), ("Профи.ру", 2), ("Авито Услуги", 4)]):
+    y = 256 + 36 * j
+    text(36, y + 18, site, 11, 1)
+    scores = [bounds(labels[f"S019-1-{num}-{k}"]) for k in range(1, 6)]
+    assert sum(a for a, b in scores) == 3
+    for k, score in enumerate(scores):
+        tag(184 + k * 75, y, 72, 29, *cols[score])
+    text(624, y + 18, "60–80%" if (0, 1) in scores else "60%", 11, 1, teal, True)
+body(
+    387,
+    [
+        "Порядок слева направо соответствует архиву. Органические позиции в этом срезе не подтверждены.",
+        "Поэтому доли выше описывают сохранённые карточки. В расчёт на стр. 1 они не входят.",
+    ],
+)
+sub(448, "Что видно в трёх карточках")
+for j, (title, lines) in enumerate(
+    [
+        (
+            "Яндекс Исполнители    S019-1-1-4     /     2 и unknown",
+            [
+                "Парсер нашёл замену насоса в каталоге. Указание на выезд относится к электромонтажу.",
+                "Из карточки неясно, приедет ли мастер для замены насоса.",
+            ],
+        ),
+        (
+            "Профи.ру    S019-1-2-5     /     1 и «да»",
+            [
+                "В анкете есть ремонт бытовой техники и платный выезд. Конкретная замена насоса не подтверждена.",
+                "Команда оставила частичное совпадение по услуге.",
+            ],
+        ),
+        (
+            "Авито Услуги    S019-1-4-3     /     2 и «да»",
+            [
+                "В прайсе есть «Замена сливного насоса». В описании прямо сказано о выезде на дом.",
+                "Оба требования запроса подтверждены.",
+            ],
+        ),
+    ]
+):
+    y = 477 + j * 66
+    text(36, y, title, 11, 1, teal)
+    body(y + 18, lines)
+note(
+    682,
+    "Как улучшить поиск по запросам с выездом",
+    [
+        "Выше показывать карточки, где выезд подтверждён для нужной операции. Проверить на тех же запросах,",
+        "растёт ли точность топ-5 без увеличения доли пустых выдач.",
+    ],
+)
+cv.showPage()
+
+header(
+    8,
+    "Исполнители и время обработки",
+    "Массовый сбор. На вход обработчику C++ переданы 678 выдач с подтверждёнными позициями.",
+)
+metrics(
+    [("3 390", "позиций в расчёте"), ("2", "повторные позиции"), ("436", "сравнений соседних дат")]
+)
+sub(232, "Как изменился состав с первого по последний сбор")
+ww = [152, 75, 116, 132, 113]
+trow(249, ["Площадка", "Пар", "Нет общих ID", "Состав тот же", "Жаккар"], ww, ink, True)
+for j, p in enumerate(sites):
+    trow(277 + 28 * j, r.changes(p), ww, pale if j == 1 else None, bold=(4,))
+body(
+    386,
+    [
+        "Коэффициент Жаккара — число общих исполнителей, делённое на число разных исполнителей в паре.",
+        "Показано среднее по сценариям. На Авито сравниваются продавцы, даже если у них разные объявления.",
+        "Внутри пятёрок два повтора, оба на Авито. Это S060 в первом сборе и S054 во втором.",
+    ],
+)
+sub(463, "Сколько занимает обновление истории")
+ww = [226, 102, 126, 134]
+trow(480, ["Загрузка в SQLite", "Выдач", "Медиана, мс", "Макс. RSS, МиБ"], ww, ink, True)
+for j, row in enumerate(timing(r)):
+    trow(508 + 28 * j, row, ww, pale if j == 2 else None, bold=(2,))
+body(
+    618,
+    [
+        "Семь запусков после прогрева на macOS arm64, Apple clang 21. Учтены запуск процесса, импорт,",
+        "обновление SQLite и экспорт. Скачивание, разбор HTML и оценка Qwen в замер не входят.",
+        "Полная история здесь охватывает только пригодные декабрьские выдачи.",
+    ],
+)
+note(
+    692,
+    "При добавлении 20 декабря повторно читать 436 старых выдач не пришлось",
+    [
+        "Итоговые таблицы совпали с полной загрузкой. Повторный импорт той же партии не изменил результат.",
+        "Ноябрьские 475 карточек исключены из истории органики, поскольку порядок не подтверждён.",
+    ],
+)
+cv.showPage()
+cv.save()

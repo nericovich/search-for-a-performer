@@ -148,7 +148,7 @@ summary { cursor: pointer; font-weight: 650; color: #285160; }
     </section>
 </main>
 <script>
-const data = null;
+const data = /* DASHBOARD_DATA */;
 const table = (heads, rows, caption = '') => '<table>' + (caption ? '<caption>' + caption + '</caption>' : '')
     + '<thead><tr>' + heads.map(head => '<th scope="col">' + head + '</th>').join('') + '</tr></thead><tbody>'
     + rows.map(row => '<tr>' + row.map((cell, i) => i ? '<td>' + cell + '</td>' : '<th scope="row">' + cell + '</th>').join('') + '</tr>').join('')
