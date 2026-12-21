@@ -10,6 +10,7 @@ from pathlib import Path
 from december import DATA, DAYS, ROOT, SITES, TYPES, Report, pair, require, csv_rows
 from part4_report import table
 from review_audit import read
+import participant5
 
 
 def timing(report):
@@ -191,7 +192,7 @@ def render(r):
         "### Только общие для трёх площадок",
         "S054 и S060 относятся к общим услугам. Два сценария не позволяют построить общий рейтинг.",
         table(h, [r.summary(d, p, r.common[SITES[2]]) for d in DAYS for p in SITES]),
-        "## Массовая обработка",
+        *participant5.section(r),
         "Жаккар рассчитан отдельно в каждой паре между 11–12 и 20 декабря. Среднее по сценариям, без весов. Для Авито использован ID продавца. Во всех 678 полных выдачах по пять позиций. Две повторные позиции на Авито, по одной в S060 первого сбора и S054 16 декабря. В остальных полных пятёрках исполнители различны.",
         table(
             ["Площадка", "Пар", "Без общих ID", "Одинаковый состав", "Средний Жаккар"],

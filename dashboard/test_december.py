@@ -3,6 +3,8 @@
 import csv
 import tempfile
 import unittest
+import shutil
+import participant5
 from pathlib import Path
 from december import DATA, DAYS, SITES, Report, by_id, csv_rows, jaccard, metrics, score
 from december_report import render, review_templates, timing
@@ -58,6 +60,20 @@ class DecemberTests(unittest.TestCase):
         )
         for k in self.r.review:
             self.assertTrue(self.r.review[k]["quote"] and self.r.review[k]["reason"])
+
+    def test_participant5(self):
+        daily, intervals, times = participant5.check(self.r)
+        self.assertEqual(sum(r[2] for r in daily), 674)
+        self.assertEqual(sum(r[3] for r in daily), 10)
+        self.assertEqual(sum(r[2] for r in intervals), 433)
+        self.assertEqual(times[1], ["Добавление 20 декабря", 240, "9,220", "3,11"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "copy"
+            shutil.copytree(participant5.FOLDER, folder)
+            file = folder / "changes.csv"
+            file.write_text(file.read_text().replace(",0.25\n", ",0.75\n", 1))
+            with self.assertRaisesRegex(ValueError, "Жаккар"):
+                participant5.check(self.r, folder)
 
     def test_panel(self):
         with tempfile.TemporaryDirectory() as tmp:
