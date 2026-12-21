@@ -57,7 +57,7 @@ def agreement(a, b):
     ]
 
 
-def results(report, final):
+def metric_rows(report, final):
     # Derive membership exclusively from the validated IDs, independently of model grades.
     selected = {}
     for (period, p, s), run in report.chosen.items():
@@ -87,6 +87,11 @@ def results(report, final):
                 rows.append(
                     [d, "Повторяемые" if subset else "Полная", p, typ, len(vals), *metrics(vals)]
                 )
+    return rows
+
+
+def results(report, final):
+    rows = metric_rows(report, final)
     return [
         "## Отдельная согласованная разметка контрольной выборки",
         "Берутся только оценки из переданного итогового CSV. Повторяемые сценарии — одинаковые восемь в обе даты.",
@@ -95,6 +100,21 @@ def results(report, final):
             rows,
         ),
     ]
+
+
+def resolved():
+    folder = DATA / "panel"
+    a = read_labels(folder / "panel-A-320-draft.csv", "panel-A-320.csv")
+    b = read_labels(folder / "panel-B-80-draft.csv", "panel-B-80.csv")
+    final = read_labels(folder / "resolved-320.csv", "panel-A-320.csv")
+    decisions = {
+        "parser:c4fe9b9d-51bc-4e53-b4a6-63bf1d3bb084:1": ("1", "unknown"),
+        "parser:b6648c89-8355-496c-8f4a-48142a4d5622:4": ("2", "unknown"),
+    }
+    require({k for k in b if pair(a[k]) != pair(b[k])} == decisions.keys(), "Изменились спорные ID")
+    require(all(pair(final[k]) == decisions.get(k, pair(a[k])) for k in a), "Проверьте итоговые оценки")
+    require(compare(b, a, b) == (78, 40, 78), "Изменилось согласие A/B")
+    return a, b, final
 
 
 if __name__ == "__main__":
