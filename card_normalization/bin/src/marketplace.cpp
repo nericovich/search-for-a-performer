@@ -113,7 +113,7 @@ MarketplaceFields read_profi(const std::filesystem::path& path, const string& pr
     if (!root) throw std::runtime_error("empty HTML");
     xmlNode* selected = nullptr;
     for (auto* block : select(root, "//div[contains(@class,'Profile_desktop_mainBlock__')]")) {
-        auto links = select(block, ".//a[@data-shmid='allReviewsLink']/@href");
+        auto links = select(block, ".//a[@data-shmid='allReviewsLink' or @data-testid='allReviewsLink']/@href");
         if (links.size() != 1 || text(links.front()) != "/profile/" + profile_id + "/reviews/") continue;
         if (selected) throw std::runtime_error("ambiguous profileId " + profile_id);
         selected = block;
@@ -122,7 +122,8 @@ MarketplaceFields read_profi(const std::filesystem::path& path, const string& pr
     MarketplaceFields fields;
     unique_text(fields, "name", selected, ".//h1[@data-testid='profile_prep_name']");
     unique_text(fields, "description", selected,
-                ".//*[@data-shmid='profileAboutTitle']/following-sibling::*[1][contains(@class,'ui-markdown-text__')]");
+                ".//*[@data-shmid='profileAboutTitle' or @data-testid='profileAboutTitle']"
+                "/following-sibling::*[1][contains(@class,'ui-markdown-text__')]");
     return fields;
 }
 

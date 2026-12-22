@@ -89,6 +89,44 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(extract([faq, crumbs]), (None, None))
         self.assertEqual(extract([business, business]), (None, None))
 
+    def test_yandex_service_catalog_keeps_departure_scope(self):
+        url = "https://uslugi.yandex.ru/profile/DanilLisovenko-1740040"
+        self.marketplace_card("Яндекс Исполнители", url)
+        business = {"@type": "LocalBusiness", "name": "Данил Лисовенко", "description": "О мастере"}
+        pump = {"name": "Замена сливного насоса стиральной машины"}
+        worker = {"seoid": "1740040", "seoname": "DanilLisovenko-1740040", "occupations": [
+            {"name": "Ремонт", "attrs": {"isAbleToDeparture": False}, "specializations": [
+                {"name": "Электромонтаж", "attrs": {"isAbleToDeparture": True}, "services": []},
+                {"name": "Ремонт стиральных машин", "services": [pump]},
+            ]}]}
+        other = dict(worker, seoid="999", seoname="Other-999", occupations=[])
+        def extract(state):
+            (self.cards / "good.html").write_text(
+                f'<link rel="canonical" href="{url}"><script type="application/ld+json">' +
+                json.dumps(business) + '</script>' + state)
+            self.normalize(0)
+            row = json.loads((self.out / "cards.jsonl").read_text())
+            self.assertEqual((row["name"], row["description"], row["extracted_text"]),
+                             ("Данил Лисовенко", "О мастере", "Текст"))
+            return row["yandex_service_catalog"]
+        def script(items):
+            return '<script id="__PRELOADED_STATE__" type="application/json">' + json.dumps(
+                {"workers": {"items": items}}) + '</script>'
+
+        catalog = extract(script({"other": other, "selected": worker}))
+        self.assertEqual(catalog["seoid"], "1740040")
+        occupation, = catalog["occupations"]
+        self.assertIs(occupation["is_able_to_depart"], False)
+        electrical, washing = occupation["specializations"]
+        self.assertIs(electrical["is_able_to_depart"], True)
+        self.assertIsNone(washing["is_able_to_depart"])
+        self.assertEqual(washing["services"], [dict(name=pump["name"], is_able_to_depart=None)])
+        for state in ["", '<script id="__PRELOADED_STATE__">{</script>', script({"wrong": other}),
+                      script({"x": worker, "y": worker}), script({"x": dict(worker, seoname="Other-1740040")}),
+                      script({"x": dict(worker, occupations={})})]:
+            with self.subTest(state=state):
+                self.assertIsNone(extract(state))
+
     def marketplace_card(self, platform, url):
         self.table("markup", [
             ["row_id", "scenario_id", "slice", "platform", "planned_position"],
@@ -108,15 +146,18 @@ class AcceptanceTest(unittest.TestCase):
                     f'<h3 data-shmid="profileAboutTitle">О себе</h3><div class="ui-markdown-text__v">'
                     f'<p>Описание {key}</p></div><a href="/profile/{key}/reviews/" data-shmid="allReviewsLink">'
                     'Отзывы</a></div>')
-        for keys, expected in [("AB", ("B", "Описание B")), ("AA", (None, None)), ("BB", (None, None))]:
-            (self.cards / "good.html").write_text("".join(block(k) for k in keys))
-            err = self.normalize(0)
-            row = json.loads((self.out / "cards.jsonl").read_text())
-            self.assertEqual((row["name"], row["description"]), expected)
-            self.assertEqual(row["profile_id"], "B")
-            self.assertTrue(row["source_search_term_matches_plan"])
-            if expected[0] is None:
-                self.assertIn("good.html", err)
+        for marker in ("data-shmid", "data-testid"):
+            for keys, expected in [("AB", ("B", "Описание B")), ("AA", (None, None)), ("BB", (None, None))]:
+                with self.subTest(marker=marker, keys=keys):
+                    html = "".join(block(k) for k in keys).replace("data-shmid", marker)
+                    (self.cards / "good.html").write_text(html)
+                    err = self.normalize(0)
+                    row = json.loads((self.out / "cards.jsonl").read_text())
+                    self.assertEqual((row["name"], row["description"]), expected)
+                    self.assertEqual(row["profile_id"], "B")
+                    self.assertTrue(row["source_search_term_matches_plan"])
+                    if expected[0] is None:
+                        self.assertIn("good.html", err)
 
     def test_avito_uses_listing_without_seller_id(self):
         self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123?from=5")
