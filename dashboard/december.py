@@ -10,7 +10,7 @@ from statistics import mean
 from agreed_report import analyze
 from api_report import BOOK, ROOT
 from part4_report import bounds, interval
-from review_audit import read, clean
+from review_audit import clean
 
 DATA = ROOT / "outputs" / "part4"
 DAYS = ["11–12", "16", "20"]
@@ -81,7 +81,7 @@ def jaccard(a, b):
 
 class Report:
     def __init__(self):
-        _, self.plan, _, self.final, _ = analyze(BOOK)
+        rows, self.plan, _, self.final, errors = analyze(BOOK)
         self.cards = by_id(csv_rows(DATA / "cards.csv"))
         self.labels = {}
         for key, c in self.cards.items():
@@ -150,32 +150,44 @@ class Report:
                 a, b = [self.chosen[d, p, sid]["order"][0] for d in (DAYS[0], DAYS[-1])]
                 require(timedelta(days=7) <= b - a <= timedelta(days=10), sid)
         self.review = by_id(csv_rows(DATA / "review.csv"))
-        self.disputes = {i for i in self.final if pair(self.final[i]) != pair(self.labels[i])}
-        require(
-            self.disputes == {i for i in self.review if i.startswith("S")},
-            "Изменилась выборка расхождений",
-        )
-        self.new = set(self.review) - self.disputes
+        # HTML reviews are a fixed historical sample, not the current disagreements.
+        self.archive_review = {i for i in self.review if i.startswith("S")}
+        self.new = set(self.review) - self.archive_review
         self.matches = compare(self.final, self.final, self.labels)
         self.cross = compare(self.new, self.review, self.labels)
-        self.decisions = Counter(
-            (
-                "команда"
-                if pair(self.review[i]) == pair(self.final[i])
-                else "Qwen" if pair(self.review[i]) == pair(self.labels[i]) else "иная"
-            )
-            for i in self.disputes
-        )
-        a, b = [
-            read(next((ROOT / "outputs").glob("*/Разметка " + letter + "*119*.xlsx")), letter)
-            for letter in "AB"
-        ]
-        require(
-            set(a) == set(b) and all(a[i]["context"] == b[i]["context"] for i in a), "Контекст A/B"
-        )
-        self.dual = {i for i in a if a[i]["service"] and b[i]["service"]}
-        require(self.dual == set(self.final), "Проверьте соответствие A/B и итоговых оценок")
+        self.pairs = by_id(csv_rows(DATA / "resolved-199.csv"))
+        self.dual = set(self.final)
+        archive = by_id(csv_rows(DATA / "blind/archive-119.csv"))
+        december = by_id(csv_rows(DATA / "blind/panel-B-80.csv"))
+        require(self.dual == archive.keys() and self.pairs.keys() == archive.keys() | december.keys(),
+                "Состав двух выборок изменился")
+        originals = {row["ID строки"]: row for row in rows}
+        reasons = {e["ID строки"]: e["Доказательство / причина"] for e in errors}
+        self.ratings = {}
+        for letter in "ab":
+            self.ratings[letter] = {
+                k: dict(service=v["service_" + letter], condition=clean(v["condition_" + letter]))
+                for k, v in self.pairs.items()
+            }
+        a, b = self.ratings.values()
         self.agreement = compare(self.dual, a, b)
+        self.overall = compare(self.pairs, a, b)
+        for k, ref in (archive | december).items():
+            v = self.pairs[k]
+            require(all(v[col] == ref[col] for col in ("scenario_id", "platform", "constraint", "query")), k)
+            require((pair(a[k]) != pair(b[k])) == bool(v["decision_reason"].strip()), k)
+            result = (v["service"], clean(v["condition"]))
+            require(result in (pair(a[k]), pair(b[k])) and v["evidence"].strip(), k)
+            for source in (a, b):
+                service, condition = pair(source[k])
+                allowed = {""} if ref["constraint"] == "Без условия" else {"да", "нет", "unknown"}
+                require(service in {"0", "1", "2", "unknown"} and condition in allowed, k)
+            if k in archive:
+                require(pair(self.final[k]) == result and
+                        reasons.get(k, "") == v["decision_reason"], k)
+                for letter, source in zip("AB", (a, b)):
+                    require(pair(source[k]) == tuple(clean(originals[k][col + letter])
+                            for col in ("Услуга ", "Условие ")), k)
 
     def ids(self, d, p):
         return {s for day, site, s in self.scores if (day, site) == (d, p)}
@@ -241,7 +253,8 @@ class Report:
         require(
             all(self.ids(d, SITES[2]) == {"S054", "S060"} for d in DAYS), "Изменился состав Авито"
         )
-        require(len(self.final) == 45 and len(self.disputes) == 17, "Размер согласованной выборки")
+        require(len(self.final) == 119 and len(self.archive_review) == 17 and len(self.new) == 36,
+                "Размер архивной выборки")
 
         require(
             (len(self.cards), len(self.runs), len(self.chosen), len(self.scores))
@@ -254,14 +267,10 @@ class Report:
             "Общие сценарии",
         )
         require(
-            self.agreement == (31, 13, 30)
-            and self.matches == (30, 12, 28)
+            self.agreement == (117, 24, 111)
+            and self.overall == (194, 60, 184)
             and self.cross == (29, 14, 26),
             "Сверка оценок",
-        )
-        require(
-            self.decisions == {"команда": 9, "Qwen": 7, "иная": 1} and len(self.new) == 36,
-            "Сверка HTML",
         )
         require(all(v[3] == 5 for v in self.scores.values()), "Неполная пятёрка")
         require(

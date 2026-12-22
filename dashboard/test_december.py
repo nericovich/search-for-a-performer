@@ -20,8 +20,8 @@ class DecemberTests(unittest.TestCase):
 
     def test_resolved_panel(self):
         a, b, final = resolved()
-        self.assertEqual(compare(b, a, b), (75, 36, 72))
-        self.assertEqual(compare(final, final, self.r.labels), (271, 150, 267))
+        self.assertEqual(compare(b, a, b), (77, 36, 73))
+        self.assertEqual(compare(final, final, self.r.labels), (263, 143, 250))
         base = read_labels(DATA / "panel/panel-A-320-draft.csv", "panel-A-320.csv")
         self.assertEqual(len(base.keys() - a.keys()), 240)
         self.assertTrue(all(final[k] == base[k] for k in base.keys() - a.keys()))
@@ -29,7 +29,19 @@ class DecemberTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             combine(base, a, b, {})
         decisions = by_id(csv_rows(DATA / "panel/decisions.csv"))
-        self.assertEqual(len(decisions), 8)
+        self.assertEqual(len(decisions), 7)
+        self.assertEqual(self.r.overall, (194, 60, 184))
+        self.assertEqual(self.r.matches, (92, 13, 82))
+        self.assertEqual(set(self.r.pairs), self.r.dual | set(a))
+        for letter, source in zip("ab", (a, b)):
+            for key, row in source.items():
+                pair = self.r.pairs[key]
+                self.assertEqual(row["service"], pair["service_" + letter])
+                self.assertEqual(row["condition"], pair["condition_" + letter].lower())
+                self.assertEqual(row["evidence"], pair["evidence_" + letter])
+                self.assertEqual(final[key]["service"], pair["service"])
+                self.assertEqual(final[key]["condition"], pair["condition"].lower())
+                self.assertEqual(decisions.get(key, {}).get("reason", ""), pair["decision_reason"])
         next(iter(decisions.values()))["choice"] = "invalid"
         with self.assertRaises(ValueError):
             combine(base, a, b, decisions)

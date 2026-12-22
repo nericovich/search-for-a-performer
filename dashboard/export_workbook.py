@@ -23,7 +23,8 @@ def records(workbook, sheet, key, fields):
     else:
         raise ValueError(f"{sheet}: отсутствует заголовок {key}")
     for row in rows:
-        yield {name: row[i] for name, i in columns.items()}
+        if row:
+            yield {name: row[i] if i < len(row) else None for name, i in columns.items()}
 
 
 def inventory(paths, markup):
