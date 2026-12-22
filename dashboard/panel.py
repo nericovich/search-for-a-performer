@@ -1,4 +1,4 @@
-"""Сверка независимых CSV до обсуждения и отдельный расчёт по согласованному файлу."""
+"""Сверка оценок в CSV до обсуждения и отдельный расчёт по согласованному файлу."""
 
 import argparse
 from pathlib import Path
@@ -93,7 +93,7 @@ def metric_rows(report, final):
 def results(report, final):
     rows = metric_rows(report, final)
     return [
-        "## Отдельная согласованная разметка контрольной выборки",
+        "## Итоговая разметка контрольной выборки",
         "Берутся только оценки из переданного итогового CSV. Повторяемые сценарии — одинаковые восемь в обе даты.",
         table(
             ["Декабрь", "Выборка", "Площадка", "Тип", "N", "Точность@5", "Есть ответ", "unknown"],
@@ -102,19 +102,41 @@ def results(report, final):
     ]
 
 
+def combine(base, a, b, decisions):
+    require(a.keys() == b.keys() and a.keys() <= base.keys(), "Проверьте состав выборок")
+    disputed = {k for k in a if pair(a[k]) != pair(b[k])}
+    require(disputed == decisions.keys(), "Для каждого расхождения нужно ровно одно решение")
+    final = dict(base)
+    final.update(a)
+    for k, item in decisions.items():
+        choice = item["choice"]
+        require(choice in ("A", "B") and item["reason"].strip(), f"{k}: проверьте решение")
+        final[k] = (a if choice == "A" else b)[k]
+    return final
+
+
 def resolved():
     folder = DATA / "panel"
-    a = read_labels(folder / "panel-A-320-draft.csv", "panel-A-320.csv")
-    b = read_labels(folder / "panel-B-80-draft.csv", "panel-B-80.csv")
-    final = read_labels(folder / "resolved-320.csv", "panel-A-320.csv")
-    decisions = {
-        "parser:c4fe9b9d-51bc-4e53-b4a6-63bf1d3bb084:1": ("1", "unknown"),
-        "parser:b6648c89-8355-496c-8f4a-48142a4d5622:4": ("2", "unknown"),
-    }
-    require({k for k in b if pair(a[k]) != pair(b[k])} == decisions.keys(), "Изменились спорные ID")
-    require(all(pair(final[k]) == decisions.get(k, pair(a[k])) for k in a), "Проверьте итоговые оценки")
-    require(compare(b, a, b) == (78, 40, 78), "Изменилось согласие A/B")
+    base = read_labels(folder / "panel-A-320-draft.csv", "panel-A-320.csv")
+    a = read_labels(folder / "panel-A-80.csv", "panel-B-80.csv")
+    b = read_labels(folder / "panel-B-80.csv", "panel-B-80.csv")
+    decisions = by_id(csv_rows(folder / "decisions.csv"))
+    final = combine(base, a, b, decisions)
+    saved = read_labels(folder / "resolved-320.csv", "panel-A-320.csv")
+    require(final == saved, "Итоговый CSV расходится с исходными оценками и решениями")
     return a, b, final
+
+
+def decision_rows(a, b, final):
+    def grade(x):
+        return " / ".join(filter(None, pair(x)))
+
+    decisions = by_id(csv_rows(DATA / "panel" / "decisions.csv"))
+    return [
+        [n, a[k]["scenario_id"], a[k]["platform"], grade(a[k]), grade(b[k]),
+         grade(final[k]), decisions[k]["reason"]]
+        for n, k in enumerate(a, 1) if k in decisions
+    ]
 
 
 if __name__ == "__main__":
@@ -126,7 +148,8 @@ if __name__ == "__main__":
     require(args.output.suffix == ".md", "Нужен отдельный выходной файл .md")
     report = Report()
     report.validate_snapshot()
-    text = agreement(read_labels(args.a, "panel-A-320.csv"), read_labels(args.b, "panel-B-80.csv"))
+    template = "panel-B-80.csv" if len(csv_rows(args.a)) == 80 else "panel-A-320.csv"
+    text = agreement(read_labels(args.a, template), read_labels(args.b, "panel-B-80.csv"))
     if args.final:
         text += results(report, read_labels(args.final, "panel-A-320.csv"))
     args.output.write_text("\n\n".join(text) + "\n", encoding="utf-8")

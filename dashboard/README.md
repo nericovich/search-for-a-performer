@@ -4,7 +4,7 @@
 
 Вопрос исследования — насколько легко найти мастера для конкретной операции с заданным условием. В Петербурге сравниваются Яндекс Исполнители, Профи.ру и Авито Услуги. Данные по 20 декабря 2026 года. Имя PDF сохранено для прежней ссылки.
 
-На стр. 11–12 показаны [итоговые оценки 320 карточек](../outputs/part4/panel/resolved-320.csv) после сверки [A](../outputs/part4/panel/panel-A-320-draft.csv) и [B](../outputs/part4/panel/panel-B-80-draft.csv). Оба прохода выполнил один ассистент. Для независимой проверки используйте пустые бланки.
+На стр. 11–13 показаны [итоговые оценки 320 карточек](../outputs/part4/panel/resolved-320.csv). Для 240 сохранены оценки [исходного черновика](../outputs/part4/panel/panel-A-320-draft.csv). На 80 карточках сопоставлены [присланная A](../outputs/part4/panel/panel-A-80.csv) и [новая B](../outputs/part4/panel/panel-B-80.csv). Для 72 совпадений сохранены основания A, для остальных восьми использованы [решения по ID](../outputs/part4/panel/decisions.csv). Ассистент видел A до составления B. Независимую проверку людьми ещё нужно провести. Старый файл `panel-B-80-draft.csv` сохранён для истории и в расчёт не входит.
 
 ## Сборка без сайта и без подключения к БД
 
@@ -43,7 +43,8 @@ for test in dashboard/test*.py; do python3 "$test" || exit 1; done
 
 ```sh
 python3 dashboard/panel.py A.csv B.csv agreement.md
-python3 dashboard/panel.py A.csv B.csv checked.md --final agreed-320.csv
+p=outputs/part4/panel
+python3 dashboard/panel.py "$p/panel-A-80.csv" "$p/panel-B-80.csv" checked.md --final "$p/resolved-320.csv"
 ```
 
 Первая команда сопоставляет два бланка, показывает согласие до обсуждения и спорные ID. После обсуждения команда заполняет отдельную согласованную копию A. Вторая команда считает показатели только по ней. Пустые оценки и потерянные ID останавливают расчёт. Для повторного создания пустых форм используйте отдельную папку `python3 dashboard/december_report.py report.md --templates new-forms`.

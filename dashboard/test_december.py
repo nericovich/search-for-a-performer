@@ -1,4 +1,4 @@
-"""Офлайн-проверки части 4. Все тестовые оценки создаются во временной папке."""
+"""Офлайн-проверки части 4. Проверка расчётов и контрольной выборки."""
 
 import csv
 import tempfile
@@ -8,7 +8,7 @@ import participant5
 from pathlib import Path
 from december import DATA, DAYS, SITES, Report, by_id, csv_rows, jaccard, metrics, score
 from december_report import render, review_templates, timing
-from panel import agreement, read_labels, results
+from panel import agreement, read_labels, results, combine, resolved, metric_rows, compare
 
 
 class DecemberTests(unittest.TestCase):
@@ -16,6 +16,22 @@ class DecemberTests(unittest.TestCase):
     def setUpClass(cls):
         cls.r = Report()
         cls.r.validate_snapshot()
+
+    def test_resolved_panel(self):
+        a, b, final = resolved()
+        self.assertEqual(compare(b, a, b), (75, 36, 72))
+        self.assertEqual(compare(final, final, self.r.labels), (271, 150, 267))
+        base = read_labels(DATA / "panel/panel-A-320-draft.csv", "panel-A-320.csv")
+        self.assertEqual(len(base.keys() - a.keys()), 240)
+        self.assertTrue(all(final[k] == base[k] for k in base.keys() - a.keys()))
+        self.assertEqual(len(metric_rows(self.r, final)), 30)
+        with self.assertRaises(ValueError):
+            combine(base, a, b, {})
+        decisions = by_id(csv_rows(DATA / "panel/decisions.csv"))
+        self.assertEqual(len(decisions), 8)
+        next(iter(decisions.values()))["choice"] = "invalid"
+        with self.assertRaises(ValueError):
+            combine(base, a, b, decisions)
 
     def test_intervals(self):
         def label(s, c):
