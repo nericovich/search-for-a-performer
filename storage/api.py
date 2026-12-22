@@ -6,6 +6,7 @@ from fastapi.responses import Response
 
 from auth import Participant, authorize
 from captures import router as captures_router
+from normalizations import router as normalizations_router
 from photos import router as photos_router
 from revisions import published_revision, router as revisions_router
 from store import connect, inventory, s3_client
@@ -14,6 +15,7 @@ app = FastAPI(title="Search Quality Archive", docs_url=None, redoc_url=None, ope
 app.include_router(revisions_router)
 app.include_router(photos_router)
 app.include_router(captures_router)
+app.include_router(normalizations_router)
 
 
 @app.get("/health")
@@ -24,6 +26,7 @@ def health():
         connection.execute("SELECT 1 FROM card_revisions LIMIT 1")
         connection.execute("SELECT content_type, uploaded_by, uploaded_at FROM media_assets LIMIT 1")
         connection.execute("SELECT ingest_digest FROM search_runs LIMIT 1")
+        connection.execute("SELECT 1 FROM capture_normalizations LIMIT 1")
     return {"status": "ok"}
 
 

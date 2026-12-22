@@ -8,3 +8,7 @@ __pycache__/*
 /build/card_normalization/
 dashboard-output/
 __pycache__/
+
+/parser/archive*
+/build/cards/
+/parser/рабочая-копия.xlsx

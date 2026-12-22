@@ -14,7 +14,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from avito_badges import badges_for_results
 
-BASE = "https://kazeev.ru/search-api"
+BASE = os.environ.get("SEARCH_API_BASE", "https://kazeev.ru/search-api").rstrip("/")
 TARGET = "S019-1-1-4"
 CONTEXT = {"scenario": "S019", "platform": "Яндекс Исполнители", "slice": "Первый"}
 

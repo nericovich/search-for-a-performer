@@ -71,21 +71,23 @@ def inspect_photo(body):
         raise HTTPException(415, "Send a valid JPEG, PNG, WebP or AVIF image") from error
 
 
-def attach_photo(snapshot, body, declared_type, source, subject):
+def attach_image(body, declared_type, source, subject, *, snapshot_id=None, run_id=None):
     extension, content_type = inspect_photo(body)
     if declared_type not in {"application/octet-stream", content_type}:
         raise HTTPException(415, "Content-Type does not match the image")
+    kind, directory = ("photo", "photos") if run_id is None else ("serp_screenshot", "serp")
+    owner = snapshot_id if run_id is None else run_id
     checksum = hashlib.sha256(body).hexdigest()
-    asset_id = "photo:" + hashlib.sha256(f"{snapshot}:{checksum}".encode()).hexdigest()
+    asset_id = f"{kind}:" + hashlib.sha256(f"{owner}:{checksum}".encode()).hexdigest()
     with connect() as connection:
         connection.execute(
             """
             INSERT INTO media_assets
-                (id, snapshot_id, kind, source, sha256, size_bytes, content_type, uploaded_by)
-            VALUES (%s, %s, 'photo', %s, %s, %s, %s, %s)
+                (id, snapshot_id, run_id, kind, source, sha256, size_bytes, content_type, uploaded_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (id) DO NOTHING
             """,
-            (asset_id, snapshot, source, checksum, len(body), content_type, subject),
+            (asset_id, snapshot_id, run_id, kind, source, checksum, len(body), content_type, subject),
         )
         asset = connection.execute(
             f"SELECT {PHOTO_FIELDS} FROM media_assets WHERE id = %s", (asset_id,),
@@ -95,12 +97,13 @@ def attach_photo(snapshot, body, declared_type, source, subject):
 
     try:
         bucket, key, _, _ = save_media(
-            s3_client(), body, directory="photos", extension=extension, content_type=content_type,
+            s3_client(), body, directory=directory, extension=extension, content_type=content_type,
             checksum=checksum,
         )
     except (BotoCoreError, ClientError, ValueError) as error:
-        logger.exception("Could not save photo %s", asset_id)
-        raise HTTPException(502, "Photo storage is unavailable; retry the same file") from error
+        logger.exception("Could not save image %s", asset_id)
+        label = "Photo" if run_id is None else "Screenshot"
+        raise HTTPException(502, f"{label} storage is unavailable; retry the same file") from error
     with connect() as connection:
         stored = connection.execute(
             f"""
@@ -119,6 +122,23 @@ def attach_photo(snapshot, body, declared_type, source, subject):
         return existing, False
 
 
+def image_media_type(request):
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type not in MEDIA_TYPES:
+        raise HTTPException(415, "Send the file directly with its image Content-Type or application/octet-stream")
+    return media_type
+
+
+def screenshot_source(run_id):
+    with connect() as connection:
+        run = connection.execute(
+            "SELECT url FROM search_runs WHERE id = %s", (run_id,),
+        ).fetchone()
+    if run is None:
+        raise HTTPException(404, "Unknown capture")
+    return run["url"] or "api-upload"
+
+
 @router.post("/v1/cards/{row_id}/photos", status_code=201)
 async def upload_photo(
     row_id: str,
@@ -127,14 +147,30 @@ async def upload_photo(
     principal: Annotated[Principal, Depends(publisher)],
     source_url: Annotated[HttpUrl | None, Header(alias="X-Photo-Source")] = None,
 ):
-    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media_type not in MEDIA_TYPES:
-        raise HTTPException(415, "Send the file directly with its image Content-Type or application/octet-stream")
+    media_type = image_media_type(request)
     snapshot = await run_in_threadpool(target_snapshot, row_id)
     body = await read_photo(request)
     asset, created = await run_in_threadpool(
-        attach_photo, snapshot, body, media_type, str(source_url) if source_url else "api-upload",
-        principal.subject,
+        attach_image, body, media_type, str(source_url) if source_url else "api-upload",
+        principal.subject, snapshot_id=snapshot,
+    )
+    if not created:
+        response.status_code = 200
+    return asset
+
+
+@router.post("/v1/captures/{run_id}/screenshot", status_code=201)
+async def upload_screenshot(
+    run_id: str,
+    request: Request,
+    response: Response,
+    principal: Annotated[Principal, Depends(publisher)],
+):
+    media_type = image_media_type(request)
+    source = await run_in_threadpool(screenshot_source, run_id)
+    body = await read_photo(request)
+    asset, created = await run_in_threadpool(
+        attach_image, body, media_type, source, principal.subject, run_id=run_id,
     )
     if not created:
         response.status_code = 200

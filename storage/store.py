@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 
 def connect(*, autocommit=False):
     return psycopg.connect(
-        host="db",
+        host=os.environ.get("POSTGRES_HOST", "db"),
         dbname=os.environ.get("POSTGRES_DB", "search_quality"),
         user="search_quality",
         password=os.environ["POSTGRES_PASSWORD"],

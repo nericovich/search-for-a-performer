@@ -70,6 +70,9 @@ def parse_cli_args():
         default=[DEFAULT_SCENARIOS] if DEFAULT_SCENARIOS else None,
         help="ID сценариев или диапазоны (например: S001 S003 или S001-S005). Если не указано — берутся все.",
     )
+    parser.add_argument("--workbook", type=Path, default=Path(EXCEL_PATH), help="Путь к рабочей копии Excel")
+    parser.add_argument("--dry-run", action="store_true", help="Показать план без браузера и записи файлов")
+    parser.add_argument("--pause", action="store_true", help="Дождаться Enter после открытия Авито")
     return parser.parse_args()
 
 
@@ -83,10 +86,9 @@ async def main():
 
     suffix = f"_{'_'.join(sorted(target_scenarios))}" if target_scenarios and len(target_scenarios) <= 5 else ""
     archive_dir = Path(f"archive_{target_slice}{suffix}_{run_timestamp}")
-    archive_dir.mkdir(parents=True, exist_ok=True)
 
-    scenarios = excel_io.load_scenarios(EXCEL_PATH)
-    wb = openpyxl.load_workbook(EXCEL_PATH)
+    scenarios = excel_io.load_scenarios(args.workbook)
+    wb = openpyxl.load_workbook(args.workbook)
     ws_razm = wb["Разметка"]
 
     tasks = excel_io.get_pending_tasks(
@@ -101,10 +103,17 @@ async def main():
     print(f"Срез: '{target_slice}' | Сценарии: [{filter_info}]")
     print(f"Найдено незаполненных задач (сценарий × площадка): {len(tasks)}")
 
+    if args.dry_run:
+        for (scenario, _, platform), rows in tasks.items():
+            print(f"{scenario} | {platform} | позиций к сбору: {len(rows)}")
+        wb.close()
+        return
+
     if not tasks:
         print("Нет задач для выполнения (возможно, выбранные сценарии уже заполнены или отсутствуют в выбранном срезе).")
         return
 
+    archive_dir.mkdir(parents=True)
     async with Stealth().use_async(async_playwright()) as p:
         context = await p.chromium.launch_persistent_context(
             user_data_dir="./browser_profile_spb",
@@ -117,10 +126,10 @@ async def main():
         )
         page = await context.new_page()
 
-        url = f"https://www.avito.ru/sankt-peterburg/predlozheniya_uslug?q="
-        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-
-        a = input()
+        if args.pause:
+            await page.goto("https://www.avito.ru/sankt-peterburg/predlozheniya_uslug",
+                            wait_until="domcontentloaded", timeout=45000)
+            input("После подготовки браузера нажмите Enter для запуска сбора ")
 
         for (scen_id, slice_name, platform), rows_info in tasks.items():
             scen = scenarios[scen_id]
@@ -153,12 +162,12 @@ async def main():
                 except Exception as e:
                     print(f"  Ошибка обработки карточки {card_url}: {e}")
 
-            wb.save(EXCEL_PATH)
+            wb.save(args.workbook)
 
         await context.close()
 
     cloud_url = uploader.zip_and_upload_to_yadisk(archive_dir, YD_TOKEN, YD_REMOTE_FOLDER)
-    print(f"\nСбор завершён. Таблица обновлена: {EXCEL_PATH}")
+    print(f"\nСбор завершён. Таблица обновлена: {args.workbook}")
     print(f"Ссылка на архив в Яндекс Диске: {cloud_url}")
 
 

@@ -260,6 +260,13 @@ def capture_details(connection, run_id):
     capture["documents"] = connection.execute(
         "SELECT id, kind, source, sha256 FROM raw_documents WHERE run_id = %s ORDER BY kind", (run_id,),
     ).fetchall()
+    capture["media"] = connection.execute(
+        """
+        SELECT id, kind, source, status, size_bytes, sha256, content_type, uploaded_by, uploaded_at
+        FROM media_assets WHERE run_id = %s ORDER BY kind, uploaded_at NULLS FIRST, id
+        """,
+        (run_id,),
+    ).fetchall()
     return capture
 
 
