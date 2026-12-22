@@ -3,12 +3,13 @@
 import csv
 import tempfile
 import unittest
+import unittest.mock
 import shutil
 import participant5
 from pathlib import Path
 from december import DATA, DAYS, SITES, Report, by_id, csv_rows, jaccard, metrics, score
 from december_report import render, review_templates, timing
-from panel import agreement, read_labels, results, combine, resolved, metric_rows, compare
+from panel import overlap_table, paired_jaccard, agreement, read_labels, results, combine, resolved, metric_rows, compare
 
 
 class DecemberTests(unittest.TestCase):
@@ -32,6 +33,22 @@ class DecemberTests(unittest.TestCase):
         next(iter(decisions.values()))["choice"] = "invalid"
         with self.assertRaises(ValueError):
             combine(base, a, b, decisions)
+
+    def test_control_jaccard(self):
+        _, _, final = resolved()
+        pairs = paired_jaccard(self.r, final)
+        self.assertEqual(len(pairs), 16)
+        self.assertEqual(pairs["S068", SITES[0]], (3, 7, 3 / 7))
+        self.assertEqual(pairs["S103", SITES[0]], (2, 8, 0.25))
+        rows, averages, counts = overlap_table(self.r, final)
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(averages, ["0,1404", "0,0000"])
+        self.assertEqual(counts, [6, 0])
+        self.assertTrue(all(row[-2:] == ["0/10", "0,0000"] for row in rows))
+        run = self.r.chosen[DAYS[-1], SITES[0], "S068"]
+        with unittest.mock.patch.dict(run, {"city": "Другой город"}):
+            with self.assertRaisesRegex(ValueError, "изменились условия"):
+                paired_jaccard(self.r, final)
 
     def test_intervals(self):
         def label(s, c):

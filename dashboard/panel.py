@@ -1,6 +1,7 @@
 """Сверка оценок в CSV до обсуждения и отдельный расчёт по согласованному файлу."""
 
 import argparse
+from statistics import mean
 from pathlib import Path
 from december import (
     DATA,
@@ -11,6 +12,7 @@ from december import (
     by_id,
     compare,
     csv_rows,
+    jaccard,
     metrics,
     pair,
     require,
@@ -57,7 +59,7 @@ def agreement(a, b):
     ]
 
 
-def metric_rows(report, final):
+def panel_cohort(report, final):
     # Derive membership exclusively from the validated IDs, independently of model grades.
     selected = {}
     for (period, p, s), run in report.chosen.items():
@@ -73,6 +75,57 @@ def metric_rows(report, final):
         ),
         "Нарушена парность",
     )
+    return selected, sorted(repeated)
+
+
+def paired_jaccard(report, final):
+    _, repeated = panel_cohort(report, final)
+    pairs = {}
+    for sid in repeated:
+        for site in SITES[:2]:
+            keys = [(d, site, sid) for d in (DAYS[0], DAYS[-1])]
+            first, last = (report.chosen[k] for k in keys)
+            require(
+                all(first[f] == last[f] for f in ("entered_query", "city", "filters")),
+                f"{sid} {site}: изменились условия поиска",
+            )
+            left, right = (set(report.people[k]) for k in keys)
+            require(left and right and all(left | right), f"{sid} {site}: нет ID исполнителей")
+            pairs[sid, site] = len(left & right), len(left | right), jaccard(left, right)
+    return pairs
+
+
+def overlap_table(report, final):
+    pairs = paired_jaccard(report, final)
+    sites = SITES[:2]
+    averages = [mean(v[2] for (_, p), v in pairs.items() if p == site) for site in sites]
+    counts = [sum(v[0] > 0 for (_, p), v in pairs.items() if p == site) for site in sites]
+    rows = []
+    for sid in sorted({s for s, _ in pairs}):
+        row = [sid, report.plan[sid]["Текст запроса"]]
+        for site in sites:
+            common, total, value = pairs[sid, site]
+            row.extend([f"{common}/{total}", f"{value:.4f}".replace(".", ",")])
+        rows.append(row)
+    return rows, [f"{v:.4f}".replace(".", ",") for v in averages], counts
+
+
+def overlap_summary(report, final):
+    rows, averages, counts = overlap_table(report, final)
+    return [
+        "### Жаккар для восьми повторных сценариев",
+        "Сравнение 11–12 и 20 декабря внутри каждой площадки. Дробь показывает число общих ID "
+        "исполнителей и число уникальных ID за две даты. Позиции внутри пятёрки не влияют на результат. "
+        "Среднее рассчитано по восьми неокруглённым коэффициентам с одинаковым весом сценариев.",
+        table(["ID", "Запрос", "Яндекс, ID", "Жаккар", "Профи.ру, ID", "Жаккар"], rows),
+        f"Яндекс — среднее {averages[0]}, хотя бы один общий исполнитель в {counts[0]} из 8 пар. "
+        f"Профи.ру — среднее {averages[1]}, совпадения в {counts[1]} из 8 пар. "
+        "Это показатель состава выдачи. Качество ответов измеряется отдельно.",
+    ]
+
+
+def metric_rows(report, final):
+    selected, repeated = panel_cohort(report, final)
     rows = []
     for d, subset in [(DAYS[0], None), (DAYS[0], repeated), (DAYS[-1], repeated)]:
         for p in SITES[:2]:
@@ -94,6 +147,7 @@ def results(report, final):
     rows = metric_rows(report, final)
     return [
         "## Итоговая разметка контрольной выборки",
+        *overlap_summary(report, final),
         "Берутся только оценки из переданного итогового CSV. Повторяемые сценарии — одинаковые восемь в обе даты.",
         table(
             ["Декабрь", "Выборка", "Площадка", "Тип", "N", "Точность@5", "Есть ответ", "unknown"],
