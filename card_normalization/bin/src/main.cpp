@@ -178,6 +178,60 @@ std::ofstream output_file(const fs::path& path) {
     return out;
 }
 
+void normalize_yandex(json_object* obj, const fs::path& path, const Record& source) {
+    if (json_object_object_get(obj, "html_path")) {
+        auto profile = read_yandex_profile(fs::path(path).replace_extension(".html"), source.at("url"));
+        if (profile.name) put(obj, "name", *profile.name);
+        if (profile.description) put(obj, "description", *profile.description);
+        if (profile.service_catalog)
+            json_object_object_add(obj, "yandex_service_catalog", json_object_get(profile.service_catalog.get()));
+    }
+}
+
+void normalize_marketplace(json_object* obj, const fs::path& path, const Record& source,
+                           const string& platform) {
+    const bool profi = platform == "Профи.ру";
+    if (profi || platform == "Авито Услуги") {
+        auto html = fs::path(path).replace_extension(".html");
+        try {
+            auto local_id = profi ? query_parameter(source.at("url"), "profileId")
+                                  : avito_listing_id(source.at("url"));
+            if (!local_id || local_id->empty()) throw std::runtime_error("missing ID in card URL");
+            put(obj, profi ? "profile_id" : "listing_id", *local_id);
+            if (json_object_object_get(obj, "html_path")) {
+                auto fields = profi ? read_profi(html, *local_id) : read_avito(html, *local_id);
+                for (auto& [key, value] : fields) put(obj, key, value);
+                if (fields.count("listing_unavailability_reason")) {
+                    std::cerr << html << ": Объявление закрыто. (listing_closed)\n";
+                } else {
+                    for (auto key : {profi ? "name" : "listing_title", "description"})
+                        if (!fields.count(key)) std::cerr << html << ": no unique usable " << key << '\n';
+                    if (!profi && !fields.count("seller_id")) std::cerr << html << ": no verified seller key\n";
+                    if (!profi && !fields.count("seller_name")) std::cerr << html << ": missing seller name\n";
+                }
+            }
+        } catch (const std::runtime_error& e) { std::cerr << html << ": " << e.what() << '\n'; }
+    }
+}
+
+void normalize_profi_query(json_object* obj, const Record& source, const string& id,
+                           const Record* scenario, const std::locale& locale, int& mismatches) {
+    {
+        try {
+            auto term = query_parameter(source.at("url"), "searchTerm");
+            if (term) {
+                auto canonical = normalized(*term, locale);
+                put(obj, "source_search_term", *term);
+                if (scenario) {
+                    bool same = canonical == normalized(scenario->at("planned_query"), locale);
+                    json_object_object_add(obj, "source_search_term_matches_plan", json_object_new_boolean(same));
+                    if (!same) ++mismatches;
+                }
+            }
+        } catch (const std::exception& e) { report(id, string("URL searchTerm: ") + e.what()); }
+    }
+}
+
 int run(const fs::path& root, const fs::path& metadata, const fs::path& output, const char* journal,
         bool optional_png, bool api_capture) {
     const auto markup = read_table(metadata / "markup.csv", {"row_id","scenario_id","slice","platform","planned_position"});
@@ -267,48 +321,14 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output, 
                 ++matched;
                 groups.emplace(row.at("scenario_id"), row.at("slice"), row.at("platform"));
             }
-            if (row.at("platform") == "Яндекс Исполнители" && json_object_object_get(obj, "html_path")) {
-                auto profile = read_yandex_profile(fs::path(path).replace_extension(".html"), source.at("url"));
-                if (profile.name) put(obj, "name", *profile.name);
-                if (profile.description) put(obj, "description", *profile.description);
-                if (profile.service_catalog)
-                    json_object_object_add(obj, "yandex_service_catalog", json_object_get(profile.service_catalog.get()));
-            }
-            const bool profi = row.at("platform") == "Профи.ру";
-            if (profi || row.at("platform") == "Авито Услуги") {
-                auto html = fs::path(path).replace_extension(".html");
-                try {
-                    auto local_id = profi ? query_parameter(source.at("url"), "profileId")
-                                          : avito_listing_id(source.at("url"));
-                    if (!local_id || local_id->empty()) throw std::runtime_error("missing ID in card URL");
-                    put(obj, profi ? "profile_id" : "listing_id", *local_id);
-                    if (json_object_object_get(obj, "html_path")) {
-                        auto fields = profi ? read_profi(html, *local_id) : read_avito(html, *local_id);
-                        for (auto& [key, value] : fields) put(obj, key, value);
-                        if (fields.count("listing_unavailability_reason")) {
-                            std::cerr << html << ": Объявление закрыто. (listing_closed)\n";
-                        } else {
-                            for (auto key : {profi ? "name" : "listing_title", "description"})
-                                if (!fields.count(key)) std::cerr << html << ": no unique usable " << key << '\n';
-                            if (!profi && !fields.count("seller_id")) std::cerr << html << ": no verified seller key\n";
-                            if (!profi && !fields.count("seller_name")) std::cerr << html << ": missing seller name\n";
-                        }
-                    }
-                } catch (const std::runtime_error& e) { std::cerr << html << ": " << e.what() << '\n'; }
-            }
-            if (row.at("platform") == "Профи.ру") {
-                try {
-                    auto term = query_parameter(source.at("url"), "searchTerm");
-                    if (term) {
-                        auto canonical = normalized(*term, locale);
-                        put(obj, "source_search_term", *term);
-                        if (scenario != scenarios.end()) {
-                            bool same = canonical == normalized(scenario->second.at("planned_query"), locale);
-                            json_object_object_add(obj, "source_search_term_matches_plan", json_object_new_boolean(same));
-                            if (!same) ++mismatches;
-                        }
-                    }
-                } catch (const std::exception& e) { report(id, string("URL searchTerm: ") + e.what()); }
+            const auto& platform = row.at("platform");
+            if (platform == "Яндекс Исполнители") {
+                normalize_yandex(obj, path, source);
+            } else {
+                normalize_marketplace(obj, path, source, platform);
+                if (platform == "Профи.ру")
+                    normalize_profi_query(obj, source, id,
+                        scenario == scenarios.end() ? nullptr : &scenario->second, locale, mismatches);
             }
         }
         observations.attach(obj, id);

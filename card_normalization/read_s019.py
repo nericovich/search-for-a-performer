@@ -73,6 +73,37 @@ def save_json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def download_document(get, doc, destination):
+    doc_id = doc.get("id", doc.get("document_id"))
+    raw = get("/v1/documents/" + id_path(doc_id))
+    if doc.get("sha256") and hashlib.sha256(raw).hexdigest() != doc["sha256"]:
+        raise ValueError(f"Document {doc_id}: checksum mismatch")
+    destination.write_bytes(raw)
+    return raw
+
+
+def normalize_card_document(raw, ext, row, card, capture, cards):
+    if ext == "html":
+        if not raw.lstrip().startswith(b"<"):
+            raise ValueError(f"{row}: expected raw HTML document")
+        (cards / (row + ".html")).write_bytes(raw)
+        return True
+    data = json.loads(raw)
+    if data.get("row_id", row) != row:
+        raise ValueError(f"{row}: parser JSON identity mismatch")
+    data["row_id"] = row
+    for field in ("url", "collected_at"):
+        if field not in data:
+            data[field] = card.get(field)
+    if data["collected_at"] is None:
+        data["collected_at"] = capture.get("collected_at")
+    if not all(isinstance(data.get(k), str) and data[k].strip()
+               for k in ("url", "collected_at", "extracted_text")):
+        return False
+    save_json(cards / (row + ".json"), data)
+    return True
+
+
 def prepare(get, metadata, work, capture=None):
     target = TARGET if capture is None else None
     if capture is None:
@@ -98,10 +129,7 @@ def prepare(get, metadata, work, capture=None):
             raise ValueError("Ambiguous Avito search HTML")
         if documents:
             doc = documents[0]
-            raw = get("/v1/documents/" + id_path(doc["id"]))
-            if doc.get("sha256") and hashlib.sha256(raw).hexdigest() != doc["sha256"]:
-                raise ValueError("Avito search HTML checksum mismatch")
-            (work / "search.source.html").write_bytes(raw)
+            raw = download_document(get, doc, work / "search.source.html")
             badges = badges_for_results(raw, capture["results"])
         elif any(item.get("is_ad") is False for item in capture["results"]):
             raise ValueError("Missing search HTML for Avito results marked organic")
@@ -140,35 +168,16 @@ def prepare(get, metadata, work, capture=None):
                 raise ValueError(f"{row}: ambiguous {kind} document")
             doc_id = doc.get("id", doc.get("document_id"))
             try:
-                raw = get("/v1/documents/" + id_path(doc_id))
+                raw = download_document(get, doc, work / f"{row}.source.{ext}")
             except HTTPError as exc:
                 if exc.code != 404:
                     raise
                 missing.append(f"{row}: document {doc_id} returned 404")
                 continue
-            if doc.get("sha256") and hashlib.sha256(raw).hexdigest() != doc["sha256"]:
-                raise ValueError(f"{row}: {kind} document checksum mismatch")
             found.add(ext)
-            (work / f"{row}.source.{ext}").write_bytes(raw)
-            if ext == "html":
-                if not raw.lstrip().startswith(b"<"):
-                    raise ValueError(f"{row}: expected raw HTML document")
-                (cards / (row + ".html")).write_bytes(raw)
-            else:
-                data = json.loads(raw)
-                if data.get("row_id", row) != row:
-                    raise ValueError(f"{row}: parser JSON identity mismatch")
-                data["row_id"] = row
-                for field in ("url", "collected_at"):
-                    if field not in data:
-                        data[field] = card.get(field)
-                if data["collected_at"] is None:
-                    data["collected_at"] = capture.get("collected_at")
-                if not all(isinstance(data.get(k), str) and data[k].strip()
-                           for k in ("url", "collected_at", "extracted_text")):
-                    missing.append(f"{row}: unusable parser JSON")
-                    continue
-                save_json(cards / (row + ".json"), data)
+            if not normalize_card_document(raw, ext, row, card, capture, cards):
+                missing.append(f"{row}: unusable parser JSON")
+            elif ext == "json":
                 accepted.add(row)
         missing.extend(f"{row}: missing {ext}" for ext in sorted({"html", "json"} - found))
         show["row_id"] = row

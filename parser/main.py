@@ -4,6 +4,8 @@ import asyncio
 import argparse
 import datetime
 import importlib
+import logging
+import json
 from pathlib import Path
 
 import openpyxl
@@ -23,6 +25,8 @@ DEFAULT_SLICE = os.getenv("TARGET_SLICE", "Первый")
 DEFAULT_SCENARIOS = os.getenv("TARGET_SCENARIOS", "")
 YD_TOKEN = os.getenv("YANDEX_DISK_TOKEN")
 YD_REMOTE_FOLDER = "/Search_Quality_Archive"
+logger = logging.getLogger(__name__)
+
 PLATFORM_SERP_HEIGHTS = {
     "Яндекс Исполнители": 2300,
     "Профи.ру": 6000,
@@ -76,6 +80,45 @@ def parse_cli_args():
     return parser.parse_args()
 
 
+async def collect_search(page, archive_dir, scenario, slice_name, platform, query, timestamp):
+    urls = await scrapers.PLATFORM_HANDLERS[platform](page, query)
+    if len(urls) > 5:
+        raise ValueError("В выдаче больше пяти органических позиций")
+    serp_id = f"{scenario}_{slice_name}_{platform}_{timestamp}".replace(" ", "_")
+    screenshot = await capturer.save_serp_screenshot(
+        page, archive_dir, serp_id, viewport_height=PLATFORM_SERP_HEIGHTS.get(platform, 2000)
+    )
+    return urls, screenshot
+
+
+async def collect_and_store(page, archive_dir, scenario, slice_name, platform, query,
+                            rows, worksheet, date, timestamp):
+    journal = archive_dir / "captures.jsonl"
+    try:
+        urls, screenshot = await collect_search(page, archive_dir, scenario, slice_name, platform, query, timestamp)
+    except Exception:
+        with journal.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"scenario": scenario, "slice": slice_name, "platform": platform,
+                                     "query": query, "status": "load_error", "results": []}, ensure_ascii=False) + "\n")
+        raise
+    with journal.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"scenario": scenario, "slice": slice_name, "platform": platform,
+                                 "query": query, "status": "ok" if urls else "empty",
+                                 "results": [{"position": i, "url": url} for i, url in enumerate(urls, 1)],
+                                 "screenshot": screenshot}, ensure_ascii=False) + "\n")
+    for row_index, row_id, position in sorted(rows, key=lambda row: row[2]):
+        if position > len(urls) or not urls[position - 1]:
+            logger.info("Пустая или недоступная позиция %s: %s", position, row_id)
+            continue
+        url = urls[position - 1]
+        try:
+            paths = await capturer.capture_card_artifacts(page, archive_dir, url, row_id)
+            excel_io.write_card_row(worksheet, row_index, url, date, paths, screenshot)
+            logger.info("Карточка сохранена: %s, позиция %s", row_id, position)
+        except Exception:
+            logger.exception("Ошибка сохранения карточки %s, позиция %s", row_id, position)
+
+
 async def main():
     args = parse_cli_args()
     target_slice = args.slice
@@ -114,6 +157,8 @@ async def main():
         return
 
     archive_dir.mkdir(parents=True)
+    logging.basicConfig(filename=archive_dir / "collection.log", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
     async with Stealth().use_async(async_playwright()) as p:
         context = await p.chromium.launch_persistent_context(
             user_data_dir="./browser_profile_spb",
@@ -135,32 +180,12 @@ async def main():
             scen = scenarios[scen_id]
             print(f"\n[{scen_id} | {platform}] Запрос: '{scen['query']}'")
 
-            handler = scrapers.PLATFORM_HANDLERS[platform]
             try:
-                card_urls = await handler(page, scen["query"])
-            except Exception as e:
-                print(f"  Ошибка поиска на {platform}: {e}")
+                await collect_and_store(page, archive_dir, scen_id, slice_name, platform,
+                                        scen["query"], rows_info, ws_razm, today_str, run_timestamp)
+            except Exception:
+                logger.exception("Сбор не завершён: %s %s", scen_id, platform)
                 continue
-
-            serp_id = f"{scen_id}_{slice_name}_{platform}_{run_timestamp}".replace(" ", "_")
-            serp_height = PLATFORM_SERP_HEIGHTS.get(platform, 2000)
-            serp_rel = await capturer.save_serp_screenshot(page, archive_dir, serp_id, viewport_height=serp_height)
-
-
-            rows_info.sort(key=lambda x: x[2])
-
-            for (row_idx, row_id, pos) in rows_info:
-                if pos > len(card_urls):
-                    continue
-
-                card_url = card_urls[pos - 1]
-                print(f"  Позиция {pos} ({row_id}): {card_url}")
-
-                try:
-                    card_paths = await capturer.capture_card_artifacts(page, archive_dir, card_url, row_id)
-                    excel_io.write_card_row(ws_razm, row_idx, card_url, today_str, card_paths, serp_rel)
-                except Exception as e:
-                    print(f"  Ошибка обработки карточки {card_url}: {e}")
 
             wb.save(args.workbook)
 

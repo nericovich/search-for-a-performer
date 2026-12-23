@@ -1,5 +1,8 @@
 import re
-from urllib.parse import quote
+import logging
+from urllib.parse import parse_qs, quote, urljoin, urlparse
+
+logger = logging.getLogger(__name__)
 
 async def parse_yandex_services(page, query: str) -> list[str]:
     """Сбор топ-5 органических карточек Яндекс Исполнители (Услуги) по СПб."""
@@ -7,13 +10,11 @@ async def parse_yandex_services(page, query: str) -> list[str]:
     await page.goto(url, wait_until="domcontentloaded", timeout=45000)
     await page.wait_for_timeout(3000)
 
-    # Прокручиваем страницу вниз, чтобы подгрузились 4-я и 5-я карточки
     for _ in range(3):
         await page.mouse.wheel(0, 700)
         await page.wait_for_timeout(800)
 
-    # Возвращаемся в начало выдачи для чистого скриншота
-    await page.evaluate("window.scrollTo(0, 0)")
+    await page.mouse.wheel(0, -100000)
     await page.wait_for_timeout(700)
 
     links = await page.evaluate("""() => {
@@ -29,39 +30,21 @@ async def parse_yandex_services(page, query: str) -> list[str]:
         return result;
     }""")
 
-    await page.evaluate("window.scrollTo(0, 0)")
+    await page.mouse.wheel(0, -100000)
     await page.wait_for_timeout(700)
 
     return links[:5]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def parse_profi_ru(page, query: str) -> list[str]:
+async def parse_profi_ru(page, query: str) -> list[str | None]:
     """
     Сбор топ-5 органических карточек Профи.ру по СПб.
-    Переключается во вкладку «Специалисты», находит первые 5 уникальных имён мастеров,
-    открывает их анкеты, забирает прямые URL (с сохранением profileId) и возвращается в список.
+    Переключается во вкладку «Специалисты», находит первые пять позиций,
+    открывает их анкеты, сохраняет URL и сохраняет недоступные позиции в исходном порядке.
     """
     await page.goto("https://profi.ru/geo-spb/", wait_until="domcontentloaded", timeout=45000)
     await page.wait_for_timeout(2000)
 
-    # 1. Вводим поисковый запрос в поле поиска и выбираем подсказку / нажимаем Enter
     search_input = page.locator(
         'input[placeholder*="Специалист"], input[placeholder*="Услуга"], input[type="search"]'
     ).first
@@ -77,7 +60,6 @@ async def parse_profi_ru(page, query: str) -> list[str]:
             await page.keyboard.press("Enter")
         await page.wait_for_timeout(3000)
 
-    # 2. Переходим во вкладку «Специалисты» (игнорируя анкету «Детали задачи»)
     if "tabName=PROFILES" not in page.url:
         menu_tab = page.locator("a, button, [role='tab'], div, span").filter(
             has_text=re.compile(r"^\s*Специалисты(\s+\d+)?\s*$")
@@ -91,48 +73,34 @@ async def parse_profi_ru(page, query: str) -> list[str]:
             await page.goto(f"{page.url}{sep}tabName=PROFILES", wait_until="domcontentloaded", timeout=30000)
             await page.wait_for_timeout(2500)
 
-    # 3. Прокручиваем ленту вниз, чтобы в DOM отрендерились минимум 5 карточек специалистов
     for _ in range(3):
         await page.mouse.wheel(0, 800)
         await page.wait_for_timeout(600)
-    await page.evaluate("window.scrollTo(0, 0)")
+    await page.mouse.wheel(0, -100000)
     await page.wait_for_timeout(600)
 
     list_url = page.url
+    actual_query = parse_qs(urlparse(list_url).query).get("searchTerm", [""])[0]
+    if " ".join(actual_query.casefold().split()) != " ".join(query.casefold().split()):
+        raise RuntimeError(f"Профи.ру не подтвердил запрос: {actual_query!r}")
 
-    # 4. Находим ТОЛЬКО листовые элементы с именами вида "Александр Б." (без вложенных дублей div > span > a)
-    unique_names = await page.evaluate("""() => {
-        const nameRegex = /^[А-ЯЁ][а-яё]{1,20}\\s+[А-ЯЁ]\\.$/;
-        const seen = new Set();
-        const names = [];
-        for (const el of document.querySelectorAll('a, h2, h3, span, div')) {
-            // Пропускаем контейнеры, внутри которых есть другие теги с тем же текстом
-            if (el.children.length > 0) continue;
-            const txt = (el.innerText || '').trim();
-            if (nameRegex.test(txt) && !seen.has(txt)) {
-                seen.add(txt);
-                names.push(txt);
-            }
-            if (names.length >= 7) break; // берём с небольшим запасом на случай скрытых карточек
-        }
-        return names;
-    }""")
+    names = page.get_by_text(re.compile(r"^[А-ЯЁ][а-яё]{1,20}\s+[А-ЯЁ]\.$"), exact=True)
+    positions = []
+    for index in range(await names.count()):
+        candidate = names.nth(index)
+        if await candidate.is_visible():
+            positions.append((index, await candidate.inner_text()))
+        if len(positions) == 5:
+            break
 
     links = []
-    clicked_names = set()
-
-    for person_name in unique_names:
-        if len(links) >= 5:
-            break
-        if person_name in clicked_names:
-            continue
-
-        el = page.get_by_text(person_name, exact=True).first
+    for index, person_name in positions:
+        links.append(None)
+        el = names.nth(index)
         try:
-            if await el.count() == 0 or not await el.is_visible():
+            if await el.count() == 0 or not await el.is_visible() or await el.inner_text() != person_name:
                 continue
 
-            clicked_names.add(person_name)
             await el.scroll_into_view_if_needed()
             await page.wait_for_timeout(300)
 
@@ -165,109 +133,61 @@ async def parse_profi_ru(page, query: str) -> list[str]:
             if (
                 profile_url
                 and ("/profile/" in profile_url or "profileId=" in profile_url)
-                and profile_url not in links
             ):
-                links.append(profile_url)
-                print(f"    [Профи.ру] Найден профиль ({len(links)}/5): {person_name} -> {profile_url}")
+                links[-1] = profile_url
+                logger.info("Профи.ру: позиция %s, %s", len(links), profile_url)
 
-        except Exception as e:
-            print(f"    [Профи.ру] Пропуск '{person_name}': {e}")
+        except Exception:
+            logger.exception("Профи.ру: недоступная позиция %s (%s)", len(links), person_name)
             if page.url != list_url:
                 await page.goto(list_url, wait_until="domcontentloaded", timeout=30000)
                 await page.wait_for_timeout(2000)
             continue
 
-    # 5. Возвращаемся в начало списка «Специалисты» для чистого скриншота выдачи (4000px)
     if page.url != list_url:
         await page.goto(list_url, wait_until="domcontentloaded", timeout=30000)
         await page.wait_for_timeout(2000)
 
-    await page.evaluate("window.scrollTo(0, 0)")
+    await page.mouse.wheel(0, -100000)
     await page.wait_for_timeout(500)
 
     return links[:5]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def parse_avito(page, query: str) -> list[str]:
+async def parse_avito(page, query: str) -> list[str | None]:
     """
     Сбор топ-5 органических карточек Авито (Предложения услуг, Санкт-Петербург) по запросу.
     """
     url = f"https://www.avito.ru/sankt-peterburg/predlozheniya_uslug?q={quote(query)}"
     await page.goto(url, wait_until="domcontentloaded", timeout=45000)
 
-    # Ждём появления карточек выдачи по стандартному маркеру Авито
     try:
         await page.wait_for_selector('[data-marker="item"], a[data-marker="item-title"]', timeout=50000)
     except Exception:
         pass
     await page.wait_for_timeout(2000)
 
-    # Плавно прокручиваем вниз, чтобы загрузились ленивые картинки и карточки до 5-й позиции
     for _ in range(3):
         await page.mouse.wheel(0, 700)
         await page.wait_for_timeout(600)
 
-    await page.evaluate("window.scrollTo(0, 0)")
+    await page.mouse.wheel(0, -100000)
     await page.wait_for_timeout(500)
 
-    # Извлекаем топ-5 органических ссылок на объявления (исключая рекламные/продвинутые блоки)
-    links = await page.evaluate("""() => {
-        const result = [];
-        const items = Array.from(document.querySelectorAll('[data-marker="item"]'));
-
-        for (const item of items) {
-            // Пропускаем рекламные и продвинутые объявления
-            const text = item.innerText || '';
-            if (/\\b(реклама|продвинуто)\\b/i.test(text) || item.querySelector('[data-marker*="badge-title"]')) {
-                // Если в блоке есть явная пометка рекламы — пропускаем
-                if (/\\bреклама\\b/i.test(text)) continue;
-            }
-
-            const titleLink = item.querySelector('a[data-marker="item-title"]') || item.querySelector('a[href*="/sankt-peterburg/predlozheniya_uslug/"]');
-            if (!titleLink) continue;
-
-            const href = titleLink.href.split('?')[0].split('#')[0];
-            if (href && !result.includes(href)) {
-                result.push(href);
-            }
-            if (result.length >= 5) break;
-        }
-
-        // Резервный поиск напрямую по data-marker="item-title", если структура контейнера item изменилась
-        if (result.length < 5) {
-            for (const a of document.querySelectorAll('a[data-marker="item-title"]')) {
-                const href = a.href.split('?')[0].split('#')[0];
-                if (href && !result.includes(href)) {
-                    result.push(href);
-                }
-                if (result.length >= 5) break;
-            }
-        }
-
-        return result;
-    }""")
-    return links[:5]
+    links = []
+    items = page.locator('[data-marker="item"]')
+    for item in await items.all():
+        if not await item.is_visible():
+            continue
+        text = await item.inner_text()
+        if re.search(r"реклама|продвинуто", text, re.IGNORECASE):
+            continue
+        link = item.locator('a[data-marker="item-title"]').first
+        href = await link.get_attribute("href") if await link.count() else None
+        links.append(urljoin(page.url, href).split("?")[0].split("#")[0] if href else None)
+        if len(links) == 5:
+            break
+    return links
 
 
 PLATFORM_HANDLERS = {

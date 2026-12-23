@@ -82,6 +82,12 @@ def jaccard(a, b):
 class Report:
     def __init__(self):
         rows, self.plan, _, self.final, errors = analyze(BOOK)
+        self.load_cards()
+        self.load_runs()
+        self.calculate_observations()
+        self.load_reviews(rows, errors)
+
+    def load_cards(self):
         self.cards = by_id(csv_rows(DATA / "cards.csv"))
         self.labels = {}
         for key, c in self.cards.items():
@@ -97,6 +103,8 @@ class Report:
                 condition=cond,
                 context=(c["platform"], s["Текст запроса"], clean(s["Условие"])),
             )
+
+    def load_runs(self):
         self.runs = []
         self.chosen = {}
         seen = set()
@@ -120,6 +128,8 @@ class Report:
             key = d, p, s
             if r["selected"] and (key not in self.chosen or r["order"] > self.chosen[key]["order"]):
                 self.chosen[key] = r
+
+    def calculate_observations(self):
         self.scores = {}
         self.people = {}
         for key, r in self.chosen.items():
@@ -149,6 +159,8 @@ class Report:
             for sid in ids:
                 a, b = [self.chosen[d, p, sid]["order"][0] for d in (DAYS[0], DAYS[-1])]
                 require(timedelta(days=7) <= b - a <= timedelta(days=10), sid)
+
+    def load_reviews(self, rows, errors):
         self.review = by_id(csv_rows(DATA / "review.csv"))
         # HTML reviews are a fixed historical sample, not the current disagreements.
         self.archive_review = {i for i in self.review if i.startswith("S")}
@@ -188,6 +200,30 @@ class Report:
                 for letter, source in zip("AB", (a, b)):
                     require(pair(source[k]) == tuple(clean(originals[k][col + letter])
                             for col in ("Услуга ", "Условие ")), k)
+
+    def manual_relevance(self, period, platform):
+        """Use adjudicated manual pairs only; report coverage for selected positions."""
+        reviewed = []
+        total = 0
+        unavailable = 0
+        for key, run in self.chosen.items():
+            if key[:2] != (period, platform):
+                continue
+            if run["status"] not in ("ok", "empty"):
+                unavailable += 1
+                continue
+            for rid in run["organic_top5"]:
+                if rid in ("empty", "unknown"):
+                    continue
+                total += 1
+                if rid not in self.pairs:
+                    continue
+                row = self.pairs[rid]
+                manual = {**self.labels[rid], "service": row["service"], "condition": clean(row["condition"])}
+                reviewed.append(bounds(manual))
+        n = len(reviewed)
+        relevance = interval([sum(v[j] for v in reviewed) / n for j in (0, 1)]) if n else "—"
+        return [platform, period, total, n, relevance, unavailable]
 
     def ids(self, d, p):
         return {s for day, site, s in self.scores if (day, site) == (d, p)}
