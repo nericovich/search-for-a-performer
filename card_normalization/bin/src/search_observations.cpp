@@ -1,4 +1,6 @@
 #include "search_observations.hpp"
+#include "platform_rules.hpp"
+#include "json_fields.hpp"
 #include <algorithm>
 #include <climits>
 #include <fstream>
@@ -13,10 +15,6 @@ Obj own(json_object *p) { return Obj(p, json_object_put); }
 auto get(json_object *o, const char *k) { return json_object_object_get(o, k); }
 void copy(json_object *dest, const char *key, json_object *value) {
     json_object_object_add(dest, key, json_object_get(value));
-}
-void put(json_object *dest, const char *key, const string &value) {
-    json_object_object_add(dest, key,
-                           json_object_new_string_len(value.data(), static_cast<int>(value.size())));
 }
 json_object *checked(json_object *o, const char *k, json_type type, bool required = false) {
     auto v = get(o, k);
@@ -149,8 +147,7 @@ void SearchObservations::load(const std::filesystem::path &input, const std::fil
                     throw std::runtime_error("position must be positive");
                 copy(s, "position_in_results", pos);
                 auto ad = checked(raw, "is_ad", json_type_boolean);
-                if (str(raw, "ad_label") == "Продвинуто" &&
-                    (!get(src, "platform") || str(src, "platform") == "Авито Услуги"))
+                if (uncertain_promotion(str(src, "platform"), str(raw, "ad_label")))
                     ad = nullptr;
                 copy(s, "is_ad", ad);
                 shows.push_back(show);

@@ -1,8 +1,7 @@
 """Read promotion labels inside individual listings on saved Avito search pages."""
-from html.parser import HTMLParser
 import re
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
-
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
              "meta", "param", "source", "track", "wbr"}

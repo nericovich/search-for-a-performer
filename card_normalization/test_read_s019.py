@@ -1,11 +1,12 @@
 """Adapter contract test. Capture metadata is synthetic; documents come from the specified archive."""
 import argparse
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import unquote
-from read_s019 import CONTEXT, TARGET, prepare, finish
+
+from read_s019 import CONTEXT, TARGET, finish, prepare
 
 
 def check(binary, archive, metadata, previous, work):
@@ -21,7 +22,7 @@ def check(binary, archive, metadata, previous, work):
             return json.dumps({"items": [dict(summary, run_id="other", platform="Авито Услуги"), summary]}).encode()
         if path == "/v1/captures/fixture%3AS019":
             return json.dumps(dict(summary, organic_top5=[dict(position=i, state="filled" if i == 1 else "empty" if i == 5 else "unknown", row_id=ids[0] if i == 1 else None, result_position=3 if i == 1 else None) for i in range(1,6)], results=[
-                dict(row_id=row, position=pos, is_ad=ad) for row, pos, ad in zip(ids, positions, ads)])).encode()
+                dict(row_id=row, position=pos, is_ad=ad) for row, pos, ad in zip(ids, positions, ads, strict=True)])).encode()
         if prefix == "/v1/cards" and key in ids:
             return json.dumps(dict(legacy_row_id=key, documents=[
                 dict(id=key + "." + ext, kind="card_" + ext) for ext in ("json", "html")])).encode()
@@ -38,7 +39,7 @@ def check(binary, archive, metadata, previous, work):
     rows = {r["row_id"]: r for r in map(json.loads, (result/"cards.jsonl").read_text().splitlines())}
     assert set(rows) == set(ids)
     old = {r["row_id"]: r for r in map(json.loads, previous.read_text().splitlines())}
-    for key, pos, ad in zip(ids, positions, ads):
+    for key, pos, ad in zip(ids, positions, ads, strict=True):
         row = rows[key]
         for field in ("yandex_service_catalog", "name", "description", "url", "collected_at",
                       "extracted_text", "planned_position"):
@@ -52,7 +53,7 @@ def check(binary, archive, metadata, previous, work):
     assert {"name": "Замена сливного насоса стиральной машины", "is_able_to_depart": None} in washing["services"]
     for ext in ("json", "html"):
         incomplete = work.parent / (work.name + "-missing-" + ext)
-        def missing(path):
+        def missing(path, ext=ext):
             if path.endswith(TARGET + "." + ext):
                 raise HTTPError(path, 404, "absent", {}, None)
             return get(path)

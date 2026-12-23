@@ -1,20 +1,18 @@
 #include "search_observations.hpp"
-#include "marketplace.hpp"
-#include "yandex_profile.hpp"
+#include "platform_rules.hpp"
+#include "json_fields.hpp"
 #include "report_publication.hpp"
 #include <json-c/json.h>
 #include <algorithm>
 #include <charconv>
 #include <climits>
 #include <clocale>
-#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <locale>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -98,74 +96,13 @@ Json read_card(const fs::path& path) {
     string data = buffer.str();
     if (data.size() >= INT_MAX) throw std::runtime_error("JSON exceeds parser limit");
     std::unique_ptr<json_tokener, decltype(&json_tokener_free)> tok(json_tokener_new(), json_tokener_free);
+    if (!tok) throw std::bad_alloc();
     json_tokener_set_flags(tok.get(), JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
     Json obj(json_tokener_parse_ex(tok.get(), data.c_str(), static_cast<int>(data.size()) + 1), json_object_put);
     if (json_tokener_get_error(tok.get()) != json_tokener_success ||
         json_tokener_get_parse_end(tok.get()) != data.size() || !json_object_is_type(obj.get(), json_type_object))
         throw std::runtime_error(string("expected JSON object: ") + json_tokener_error_desc(json_tokener_get_error(tok.get())));
     return obj;
-}
-
-void put(json_object* obj, const string& key, const string& value) {
-    json_object_object_add(obj, key.c_str(), json_object_new_string_len(value.data(), static_cast<int>(value.size())));
-}
-void null_field(json_object* obj, const string& key) {
-    json_object_object_add(obj, key.c_str(), nullptr);
-}
-
-string decode(const string& part) {
-    string out;
-    for (size_t i = 0; i < part.size(); ++i) {
-        if (part[i] == '+') out += ' ';
-        else if (part[i] == '%') {
-            unsigned value = 0;
-            if (i + 2 >= part.size()) throw std::runtime_error("invalid percent escape");
-            auto end = part.data() + i + 3;
-            auto parsed = std::from_chars(end - 2, end, value, 16);
-            if (parsed.ptr != end || parsed.ec != std::errc{}) throw std::runtime_error("invalid percent escape");
-            out += static_cast<char>(value);
-            i += 2;
-        } else out += part[i];
-    }
-    return out;
-}
-std::optional<string> query_parameter(string url, const string& key) {
-    url = url.substr(0, url.find('#'));
-    auto start = url.find('?');
-    if (start == string::npos) return {};
-    std::istringstream query(url.substr(start + 1));
-    string part;
-    std::optional<string> result;
-    while (std::getline(query, part, '&')) {
-        auto eq = part.find('=');
-        if (decode(part.substr(0, eq)) != key) continue;
-        string value = eq == string::npos ? "" : decode(part.substr(eq + 1));
-        if (key == "searchTerm") return value;
-        if (result && value != *result) throw std::runtime_error("conflicting " + key + " values");
-        result = value;
-    }
-    return result;
-}
-std::wstring normalized(const string& value, const std::locale& locale) {
-    std::mbstate_t state{};
-    std::wstring out;
-    bool space = false;
-    for (size_t i = 0; i < value.size();) {
-        wchar_t ch;
-        size_t n = std::mbrtowc(&ch, value.data() + i, value.size() - i, &state);
-        if (n == static_cast<size_t>(-1) || n == static_cast<size_t>(-2))
-            throw std::runtime_error("invalid UTF-8");
-        i += n ? n : 1;
-        if (std::isspace(ch, locale) || ch == 0xa0 || ch == 0x202f) {
-            space = !out.empty();
-            continue;
-        }
-        if (space) out += L' ';
-        space = false;
-        ch = std::tolower(ch, locale);
-        out += ch == L'ё' ? L'е' : ch;
-    }
-    return out;
 }
 
 void write_line(std::ostream& out, json_object* obj) {
@@ -176,6 +113,14 @@ std::ofstream output_file(const fs::path& path) {
     if (!out) throw std::runtime_error("cannot write " + path.string());
     out.exceptions(std::ios::badbit | std::ios::failbit);
     return out;
+}
+
+void initialize_card_fields(json_object* obj) {
+    for (auto key : {"scenario_id", "slice", "platform", "planned_position", "planned_query", "query_type",
+                     "target", "condition", "name", "description", "yandex_service_catalog", "profile_id",
+                     "listing_id", "listing_title", "listing_unavailability_reason", "seller_id", "seller_name",
+                     "position_in_results", "is_ad", "source_search_term", "source_search_term_matches_plan"})
+        null_field(obj, key);
 }
 
 int run(const fs::path& root, const fs::path& metadata, const fs::path& output, const char* journal,
@@ -246,9 +191,7 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output, 
                     report(path.string(), "missing " + sibling.filename().string());
             }
         }
-        for (auto key : {"scenario_id","slice","platform","planned_position","planned_query","query_type",
-                         "target","condition","name","description","yandex_service_catalog","profile_id","listing_id","listing_title","listing_unavailability_reason","seller_id","seller_name","position_in_results","is_ad","source_search_term","source_search_term_matches_plan"})
-            null_field(obj, key);
+        initialize_card_fields(obj);
         auto plan = markup.find(id);
         if (plan == markup.end()) report(path.string(), "no unique markup row for " + id);
         else {
@@ -267,48 +210,12 @@ int run(const fs::path& root, const fs::path& metadata, const fs::path& output, 
                 ++matched;
                 groups.emplace(row.at("scenario_id"), row.at("slice"), row.at("platform"));
             }
-            if (row.at("platform") == "Яндекс Исполнители" && json_object_object_get(obj, "html_path")) {
-                auto profile = read_yandex_profile(fs::path(path).replace_extension(".html"), source.at("url"));
-                if (profile.name) put(obj, "name", *profile.name);
-                if (profile.description) put(obj, "description", *profile.description);
-                if (profile.service_catalog)
-                    json_object_object_add(obj, "yandex_service_catalog", json_object_get(profile.service_catalog.get()));
-            }
-            const bool profi = row.at("platform") == "Профи.ру";
-            if (profi || row.at("platform") == "Авито Услуги") {
-                auto html = fs::path(path).replace_extension(".html");
-                try {
-                    auto local_id = profi ? query_parameter(source.at("url"), "profileId")
-                                          : avito_listing_id(source.at("url"));
-                    if (!local_id || local_id->empty()) throw std::runtime_error("missing ID in card URL");
-                    put(obj, profi ? "profile_id" : "listing_id", *local_id);
-                    if (json_object_object_get(obj, "html_path")) {
-                        auto fields = profi ? read_profi(html, *local_id) : read_avito(html, *local_id);
-                        for (auto& [key, value] : fields) put(obj, key, value);
-                        if (fields.count("listing_unavailability_reason")) {
-                            std::cerr << html << ": Объявление закрыто. (listing_closed)\n";
-                        } else {
-                            for (auto key : {profi ? "name" : "listing_title", "description"})
-                                if (!fields.count(key)) std::cerr << html << ": no unique usable " << key << '\n';
-                            if (!profi && !fields.count("seller_id")) std::cerr << html << ": no verified seller key\n";
-                            if (!profi && !fields.count("seller_name")) std::cerr << html << ": missing seller name\n";
-                        }
-                    }
-                } catch (const std::runtime_error& e) { std::cerr << html << ": " << e.what() << '\n'; }
-            }
-            if (row.at("platform") == "Профи.ру") {
-                try {
-                    auto term = query_parameter(source.at("url"), "searchTerm");
-                    if (term) {
-                        auto canonical = normalized(*term, locale);
-                        put(obj, "source_search_term", *term);
-                        if (scenario != scenarios.end()) {
-                            bool same = canonical == normalized(scenario->second.at("planned_query"), locale);
-                            json_object_object_add(obj, "source_search_term_matches_plan", json_object_new_boolean(same));
-                            if (!same) ++mismatches;
-                        }
-                    }
-                } catch (const std::exception& e) { report(id, string("URL searchTerm: ") + e.what()); }
+            const string* query = scenario == scenarios.end() ? nullptr : &scenario->second.at("planned_query");
+            try {
+                auto match = apply_platform_rules(obj, row.at("platform"), path, source.at("url"), query, locale);
+                if (match == QueryMatch::mismatch) ++mismatches;
+            } catch (const std::runtime_error& e) {
+                report(id, e.what());
             }
         }
         observations.attach(obj, id);

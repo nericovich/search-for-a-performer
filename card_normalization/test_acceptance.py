@@ -2,14 +2,18 @@
 import csv
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+import normalize_all
+from capture_api import download_capture
+from local_capture import finish, prepare_local, reconcile_slots
 
-BINARY = Path(sys.argv.pop(1)).resolve()
+BINARY = None
 
 
 class AcceptanceTest(unittest.TestCase):
@@ -41,7 +45,7 @@ class AcceptanceTest(unittest.TestCase):
         (self.cards / (name + ".json")).write_text(json.dumps(row))
 
     def normalize(self, expected):
-        result = subprocess.run([BINARY, self.root, self.root, self.out], capture_output=True, text=True)
+        result = subprocess.run([BINARY, self.root, self.root, self.out], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result.stderr
 
@@ -159,6 +163,21 @@ class AcceptanceTest(unittest.TestCase):
                     if expected[0] is None:
                         self.assertIn("good.html", err)
 
+    def test_profi_rejects_conflicting_search_terms(self):
+        self.marketplace_card("Профи.ру", "https://profi.ru/?profileId=A&searchTerm=ремонт&searchTerm=другое")
+        (self.cards / "good.html").write_text("<html></html>")
+        self.assertIn("conflicting searchTerm", self.normalize(1))
+        row = json.loads((self.out / "cards.jsonl").read_text())
+        self.assertIsNone(row["source_search_term_matches_plan"])
+
+    def test_unknown_platform_does_not_apply_profile_rules(self):
+        self.marketplace_card("Тест", "https://example.org/item_123?profileId=B&searchTerm=test")
+        (self.cards / "good.html").write_text("<html></html>")
+        self.normalize(0)
+        row = json.loads((self.out / "cards.jsonl").read_text())
+        for field in ("profile_id", "listing_id", "source_search_term", "name", "yandex_service_catalog"):
+            self.assertIsNone(row[field])
+
     def test_avito_uses_listing_without_seller_id(self):
         self.marketplace_card("Авито Услуги", "https://www.avito.ru/spb/uslugi/remont_123?from=5")
         buyer = {"item": {"id": 123, "title": "Ремонт", "description": "<p>По записи</p>"},
@@ -205,7 +224,7 @@ class AcceptanceTest(unittest.TestCase):
     def with_log(self, observations, expected=0, diagnostics=()):
         log = self.root / "search.jsonl"
         log.write_text("".join(json.dumps(o) + "\n" for o in observations))
-        proc = subprocess.run([BINARY, self.root, self.root, self.out, log], text=True, capture_output=True)
+        proc = subprocess.run([BINARY, self.root, self.root, self.out, log], text=True, capture_output=True, check=False)
         self.assertEqual(proc.returncode, expected, proc.stderr)
         for message in diagnostics:
             self.assertIn(message, proc.stderr)
@@ -255,7 +274,7 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_search_top5_and_unsaved_ads(self):
         shows = [dict(position_in_results=i, is_ad=ad, display_name=name)
-                 for i, (name, ad) in enumerate(zip("хАБхВГДЕ", [True, False, False, True] + [False]*4), 1)]
+                 for i, (name, ad) in enumerate(zip("хАБхВГДЕ", [True, False, False, True] + [False]*4, strict=True), 1)]
         observation = dict(collection_id="run", status="ok", impressions=shows[::-1])
         result, = self.with_log([observation])
         self.assertEqual(result["top5_state"], "confirmed")
@@ -283,7 +302,7 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual([r["status"] for r in rows], [r["status"] for r in log])
         self.assertEqual([r["top5_state"] for r in rows],
                          ["confirmed", "partial", "confirmed", "unverified", "unverified", "unverified"])
-        for row, tail in zip(rows, ["empty", "unknown", "empty", "unknown", "unknown", "unknown"]):
+        for row, tail in zip(rows, ["empty", "unknown", "empty", "unknown", "unknown", "unknown"], strict=True):
             self.assertEqual([v["state"] for v in row["organic_top5"][3:]], [tail, tail])
 
     def test_repeat_and_closed_listing_in_search(self):
@@ -367,5 +386,92 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual([p.read_bytes() for p in (first, second)], before)
 
 
+class CapturePipelineTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.work = self.root / "download"
+        self.row = "S001-1-2-1"
+        self.capture = {
+            "scenario": "S001", "slice": "Первый", "platform": "Профи.ру",
+            "run_id": "test", "status": "ok",
+            "results": [{"position": 1, "row_id": self.row, "is_ad": False, "snapshot_id": "a"}],
+            "organic_top5": [
+                {"position": i, "state": "unknown", "row_id": None, "result_position": None}
+                for i in range(1, 6)
+            ],
+        }
+        self.card = {
+            "row_id": self.row, "run_id": "test", "snapshot_id": "a",
+            "url": "https://profi.ru/?profileId=B", "collected_at": "t",
+            "documents": [{"id": 1, "kind": "html"}, {"id": 2, "kind": "parser_json"}],
+        }
+        self.docs = {"/v1/documents/1": b"<html></html>", "/v1/documents/2": b'{"extracted_text":"text"}'}
+        (self.root / "scenarios.csv").write_text(
+            "scenario_id,planned_query,query_type,target,condition\nS001,test,service,machine,no\n"
+        )
+
+    def get(self, path):
+        if path == "/v1/cards/" + self.row:
+            return json.dumps(self.card).encode()
+        return self.docs[path]
+
+    def test_download_is_separate_from_local_processing(self):
+        source = download_capture(self.get, self.capture, self.work)
+        self.assertFalse((self.work / "archive").exists())
+        self.assertFalse((self.work / "journal.jsonl").exists())
+        self.docs.clear()
+        summary = prepare_local(source, self.root)
+        bundle = finish(BINARY, self.work, summary, report_progress=False)
+        row, = bundle["reports"]["cards.jsonl"]
+        self.assertEqual((row["row_id"], row["profile_id"]), (self.row, "B"))
+
+    def test_batch_uses_same_local_pipeline(self):
+        self.capture["scenario_version"] = 1
+        self.docs["/v1/captures/test"] = json.dumps(self.capture).encode()
+        with patch.object(normalize_all, "api_reader", return_value=self.get), \
+                patch.object(normalize_all, "publish", return_value="verified") as publish:
+            metrics = normalize_all.process("test", "example", BINARY, self.root, self.root)
+            self.assertNotIn("error", metrics)
+            self.assertEqual(metrics["cards"], 1)
+            self.assertEqual(metrics["version"], "verified")
+            self.assertEqual(publish.call_args.args[0]["run_id"], "test")
+            publish.reset_mock()
+            self.docs["/v1/documents/2"] = b"{}"
+            failed = normalize_all.process("test", "example", BINARY, self.root, self.root)
+            self.assertIn("error", failed)
+            publish.assert_not_called()
+
+    def test_checksum_failure_stops_before_normalization(self):
+        self.card["documents"][1]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            download_capture(self.get, self.capture, self.work)
+        self.assertFalse((self.work / "archive").exists())
+
+    def test_repeated_card_has_distinct_impression_ranks(self):
+        self.capture["results"].append({**self.capture["results"][0], "position": 2})
+        for slot in self.capture["organic_top5"][:2]:
+            slot.update(state="filled", row_id=self.row, result_position=slot["position"])
+        source = download_capture(self.get, self.capture, self.work)
+        summary = prepare_local(source, self.root)
+        bundle = finish(BINARY, self.work, summary, report_progress=False)
+        row, = bundle["reports"]["cards.jsonl"]
+        self.assertEqual([link["organic_position"] for link in row["search_impressions"]], [1, 2])
+
+    def test_changed_snapshot_is_rejected(self):
+        self.capture["results"].append({**self.capture["results"][0], "position": 2, "snapshot_id": "b"})
+        with self.assertRaisesRegex(ValueError, "conflicting snapshots"):
+            download_capture(self.get, self.capture, self.work)
+
+    def test_uncertain_or_paid_impression_cannot_fill_slot(self):
+        self.capture["organic_top5"][0].update(state="filled", row_id=self.row, result_position=1)
+        for flag in (None, True):
+            with self.subTest(is_ad=flag), self.assertRaisesRegex(ValueError, "Inconsistent source organic"):
+                self.capture["results"][0]["is_ad"] = flag
+                reconcile_slots(self.capture, {}, {})
+
+
 if __name__ == "__main__":
+    BINARY = Path(sys.argv.pop(1)).resolve()
     unittest.main()

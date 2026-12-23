@@ -1,15 +1,23 @@
 """Normalize all captures available through the API and verify each publication."""
+
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
-from read_s019 import api_reader, finish, id_path, prepare, publish
+from capture_api import (
+    api_reader,
+    download_capture,
+    fetch_capture,
+    list_captures,
+    publish,
+)
+from local_capture import finish, prepare_local
 
 
 def retry(operation, *args):
@@ -27,22 +35,6 @@ def retry(operation, *args):
                 raise
 
 
-def list_captures(get):
-    entries = {}
-    offset = 0
-    while True:
-        page = json.loads(get(f"/v1/captures?limit=100&offset={offset}"))
-        rows = page if isinstance(page, list) else page.get("items", page.get("captures"))
-        for entry in rows:
-            run_id = entry["run_id"]
-            if not run_id or run_id in entries:
-                raise ValueError("Missing or repeated run_id in capture index")
-            entries[run_id] = entry
-        if len(rows) < 100:
-            return entries
-        offset += len(rows)
-
-
 def process(run_id, token, binary, metadata, output):
     read = api_reader(token)
 
@@ -52,11 +44,12 @@ def process(run_id, token, binary, metadata, output):
     work = Path(tempfile.mkdtemp(prefix="capture-", dir=output)) / "input"
     metrics = {"run_id": run_id, "work": str(work)}
     try:
-        capture = json.loads(get("/v1/captures/" + id_path(run_id)))
-        if capture["run_id"] != run_id or capture["scenario_version"] != 1:
-            raise ValueError("Unexpected capture ID or scenario version")
-        metrics["snapshots"] = sum(bool(row.get("snapshot_id")) for row in capture["results"])
-        summary = prepare(get, metadata, work, capture)
+        capture = fetch_capture(get, run_id)
+        if capture["scenario_version"] != 1:
+            raise ValueError("Unexpected scenario version")
+        metrics["snapshots"] = len({row["row_id"] for row in capture["results"] if row.get("snapshot_id")})
+        source = download_capture(get, capture, work)
+        summary = prepare_local(source, metadata)
         bundle = finish(binary, work, summary, report_progress=False)
         if summary["cards_written"] != metrics["snapshots"]:
             raise ValueError("Normalized card count differs from stored snapshot count")
@@ -78,7 +71,9 @@ def main():
     parser.add_argument("metadata", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--workers", type=int, default=6)
-    parser.add_argument("--sample", action="store_true", help="process one capture of each source, platform and status")
+    parser.add_argument(
+        "--sample", action="store_true", help="process one capture of each source, platform and status"
+    )
     args = parser.parse_args()
     token = os.environ.get("PUBLISHER_TOKEN")
     if not token:
@@ -105,8 +100,9 @@ def main():
     print(f"Запусков в очереди: {len(pending)} из {len(requested)}", flush=True)
     failures = 0
     with manifest.open("a", encoding="utf-8") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(process, run_id, token, args.binary, args.metadata, args.output)
-                   for run_id in pending}
+        futures = {
+            pool.submit(process, run_id, token, args.binary, args.metadata, args.output) for run_id in pending
+        }
         for completed, future in enumerate(as_completed(futures), 1):
             record = future.result()
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -119,7 +115,10 @@ def main():
             if completed % 20 == 0 or completed == len(pending):
                 print(f"Обработано {completed}/{len(pending)}, ошибок {failures}", flush=True)
     verified = [succeeded[run_id] for run_id in requested if run_id in succeeded]
-    print(f"Проверено выдач: {len(verified)}/{len(requested)}. Карточек: {sum(r['cards'] for r in verified)}.", flush=True)
+    print(
+        f"Проверено выдач: {len(verified)}/{len(requested)}. Карточек: {sum(r['cards'] for r in verified)}.",
+        flush=True,
+    )
     return 1 if failures else 0
 
 

@@ -4,6 +4,7 @@ find_package(json-c CONFIG REQUIRED)
 find_package(LibXml2 REQUIRED)
 add_executable(normalize_cards
     bin/src/main.cpp
+    bin/src/platform_rules.cpp
     bin/src/yandex_profile.cpp
     bin/src/marketplace.cpp
     bin/src/search_observations.cpp
