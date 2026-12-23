@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Поиск мастеров · Санкт-Петербург</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e3b;--green:#00695b;--muted-foreground:#657682;--viz-series-1:#0ba681;--viz-series-2:#f6a11b;--font-size-base:18px;--rule:#dfe6e7}
+body{margin:0;color:var(--ink);background:#f3f6f5;font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+main{width:min(1080px,94%);margin:0 auto;padding:32px 0}
+header,footer,.brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font-size:12px;font-weight:650;letter-spacing:1.55px;text-transform:uppercase;color:var(--green)}
+.mark{width:24px;height:24px;border:6px solid currentColor;border-radius:50%;position:relative;margin-right:3px}
+.mark:after{content:"";position:absolute;background:currentColor;width:12px;height:5px;bottom:-6px;right:-10px;transform:rotate(45deg);border-radius:5px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,4vw,44px);line-height:1.1;letter-spacing:-.04em;margin:15px 0 23px}
+h2{font-size:clamp(20px,2.4vw,26px);letter-spacing:-.025em;line-height:1.25}h3{font-size:17px;letter-spacing:-.012em}
+button,select{font:inherit;color:inherit;cursor:pointer}button{border:none;background:none}button:focus-visible,select:focus-visible{outline:3px solid #3772be;outline-offset:3px}
+.nav{display:flex;border-bottom:1px solid #ccd7d7;gap:26px}
+.nav-link{padding:0 2px 12px;color:#516570;font-weight:600;border-bottom:3px solid transparent}
+.nav-link.active{color:var(--green);border-color:var(--green)}
+#spb-demo section.stack{background:white;border:1px solid var(--rule);border-radius:18px;padding:clamp(16px,3vw,30px);box-shadow:0 4px 8px #18384004;gap:22px}
+.text-muted,footer{color:#576c76}.text-small,footer{font-size:13px}
+.viz-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.viz-stat{background:#f1f5f5;padding:16px 19px;border-radius:12px}
+.viz-stat:first-child{background:#094f4a;color:white}
+.viz-stat:first-child .text-muted,.viz-stat:first-child .text-small{color:#d5eee9}
+.viz-stat-value{font-size:32px;line-height:1.25;letter-spacing:-.035em;font-weight:650;margin:4px 0}
+.viz-stat .text-small{color:#51636e}
+.tabular-nums,table{font-variant-numeric:tabular-nums}
+#spb-demo #matrix{gap:9px}
+.site{font-weight:550}
+#spb-demo .site .value{font-size:19px;font-weight:650}
+#spb-demo .positions button{border-radius:8px;min-height:44px;font-weight:650}
+#spb-demo .positions button.yes{color:#005d4d}
+#spb-demo .positions button.no{background:#ebeff2;color:#43535d}
+#spb-demo .positions button.maybe{background:#ffedc8;color:#825008}
+#spb-demo .positions button:hover{filter:brightness(.95)}
+#spb-demo .positions button[aria-pressed=true]{box-shadow:inset 0 0 0 2px currentColor}
+#decision{padding:16px 20px;background:#f6f8fa;border-radius:10px}
+#decision p{margin-top:5px}
+#decision .text-small{color:#445963}
+.viz-controls{display:grid;grid-template-columns:1.25fr 1fr 1.2fr 1.1fr;gap:12px}
+.form-label{font-size:13px;color:#415760;min-width:0}
+select{display:block;width:100%;margin-top:5px;background:white;border:1px solid #cad6d8;border-radius:8px;padding:10px 6px;font-size:14px;color:var(--ink)}
+.table-responsive{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:11px 8px;text-align:left;border-bottom:1px solid var(--rule)}
+th{font-weight:500;color:#536975;background:#f7f9fa}
+td:first-child{font-weight:600;white-space:nowrap}.text-end{text-align:right}
+#spb-demo #retry,#spb-demo #overview,#spb-demo #compare{gap:8px}
+#retry:empty,#compare:empty{display:none}
+#retry{background:#edf8f5;border-radius:10px;padding:16px}
+aside{display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:24px 12px 12px}
+aside h3{margin-bottom:6px;color:var(--green)}
+aside p{color:#394e59}footer{margin:12px 0;padding:16px 12px;border-top:1px solid #d6e0e0}
+#pointer{font-size:13px;color:var(--green)}
+@media(max-width:850px){.viz-controls{grid-template-columns:1fr 1fr}.viz-stat{padding:12px}.viz-stat-value{font-size:26px}.viz-stat .text-muted{font-size:14px}}
+@media(max-width:640px){
+ :root{--font-size-base:14px}body{font-size:14px}main{padding:18px 0}aside{grid-template-columns:1fr;gap:16px}
+ header{gap:6px}.nav{gap:18px}
+ .viz-grid{grid-template-columns:1fr;gap:6px}
+ .viz-stat{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:9px 12px}
+ .viz-stat-value{font-size:21px;margin:0}
+ .viz-stat .text-small{width:100%}
+ #decision{padding:12px}.viz-controls{grid-template-columns:1fr}select{font-size:16px}
+ #spb-demo section.stack{gap:16px;padding:14px}
+ .legend{row-gap:5px}
+}
+@media print{
+ @page{size:A4;margin:12mm}
+ body{background:white;font-size:12px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ main{width:100%;padding:0}.nav,#pointer{display:none}
+ #spb-demo #mass-view[hidden],#spb-demo #case-view[hidden]{display:grid!important}
+ #spb-demo{container-type:normal;--space:12px}
+ #spb-demo section.stack{padding:14px;gap:14px}#mass-view{break-before:page}
+ .viz-stat-value{font-size:24px}.viz-controls{grid-template-columns:1fr 1fr}
+ .viz-stat .text-small,.text-small,footer,td,th{font-size:11px}h2{font-size:20px}h3{font-size:15px}
+ #spb-demo .positions button{min-height:32px}
+ aside{padding-top:12px}
+}
+.map-line{display:grid;grid-template-columns:175px 1fr;align-items:center;gap:6px;margin:6px 0}
+.track{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;height:20px}
+.track i{border-radius:2px;background:#26967e}
+.track .absent{background:#dfe4e6}
+.track .empty{background:#e5a02c}
+.track .error{background:#9e4050}
+.track .short{background:#6281bf}
+#strip p{margin:8px 0}
+@media(max-width:700px){.map-line{grid-template-columns:1fr}.track{gap:1px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><i class="mark"></i>Санкт-Петербург</div><span class="text-muted text-small">Ремонт стиральных машин · Демо исследования</span></header>
+<h1>Качество поиска мастеров</h1>
+<script>
+document.addEventListener('selection',event=>{
+ const rows=event.detail.a;
+ let box=document.getElementById('strip');
+ if(!box){
+  box=document.createElement('div');box.id='strip';
+  document.getElementById('overview').before(box);
+ }
+ box.replaceChildren();
+ if(!rows.length)return;
+ const ids=Array.from(new Set(rows.map(r=>r.scenario))).sort();
+ const label=document.createElement('h3');
+ label.textContent='Заполнение выдач по сценариям';
+ box.append(label);
+ for(const site of new Set(rows.map(r=>r.platform))){
+  const line=document.createElement('div');line.className='map-line';line.textContent=site;
+  const track=document.createElement('div');track.className='track';
+  const siteRows=new Map(rows.filter(r=>r.platform===site).map(r=>[r.scenario,r]));
+  for(const id of ids){
+   const r=siteRows.get(id);
+   const v=document.createElement('i');
+   v.className=!r?'absent':r.status==='empty'?'empty':r.status!=='ok'?'error':r.unknown_slots?'absent':r.filled<5?'short':'full';
+   v.title=id+' · '+site+' · '+(!r?'нет записи':r.status==='ok'?r.filled+' из 5':r.status);
+   track.append(v);
+  }
+  track.setAttribute('aria-hidden','true');
+  line.append(track);box.append(line);
+ }
+ const notes=document.createElement('p');notes.className='text-muted text-small';
+ notes.textContent='Один столбец — один сценарий в порядке ID. Зелёный — 5 позиций, жёлтый — пустая выдача.'+
+ (box.querySelector('.short')?' Синий — короткая.':'')+(box.querySelector('.error')?' Красный — недоступна.':'')+
+ (box.querySelector('.absent')?' Серый — нет записи или порядок неизвестен.':'');
+ box.append(notes);
+},true);
+</script>
+<!--PANEL-->
+<aside>
+<div><h3>Как улучшить поиск</h3><p>Для запросов «на дому» поднимать мастеров с подтверждённым выездом по нужной услуге. Выезд на электромонтаж не гарантирует, что мастер приедет менять насос.</p></div>
+<div><h3>Как проверить эффект</h3><p>На одинаковых запросах сравнить две версии ранжирования по точности топ-5 и доле выдач с точным ответом. Проверить, не выросла ли доля пустых выдач.</p></div>
+</aside>
+<footer>Источники — согласованная разметка S019 и журнал API команды по S025–S120. Даты сборов указаны по Москве.</footer>
+</main>
+<script>
+const tabs=Array.from(document.querySelectorAll('[role=tab]'));
+function activate(tab){
+ for(const t of tabs){
+  const on=t===tab;
+  t.classList.toggle('active',on);
+  t.setAttribute('aria-selected',on);
+  t.tabIndex=on?0:-1;
+  document.getElementById(t.getAttribute('aria-controls')).hidden=!on;
+ }
+}
+for(const t of tabs){
+ t.onclick=()=>activate(t);
+ t.onkeydown=e=>{
+  if(['ArrowRight','ArrowLeft'].includes(e.key)){
+   const next=tabs.find(x=>x!==t);activate(next);next.focus();
+  }
+ };
+}
+activate(tabs[0]);
+const hint=document.createElement('span');
+hint.id='pointer';hint.textContent='Выберите номер позиции для разбора карточки';
+document.querySelector('#matrix').before(hint);
+</script>
+</body>
+</html>

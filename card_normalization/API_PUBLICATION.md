@@ -1,6 +1,8 @@
 # Публикация нормализации через API
 
-Из корня integration, при заданных API_TOKEN (чтение) и PUBLISHER_TOKEN (роль publisher), задайте META как путь к каталогу markup.csv и scenarios.csv, RUN как путь к новому каталогу.
+Для локального сервера задайте `SEARCH_API_BASE=http://127.0.0.1:18765` и используйте тестовые токены. По умолчанию адаптер обращается к `https://kazeev.ru/search-api`.
+
+Из корня репозитория, при заданных API_TOKEN (чтение) и PUBLISHER_TOKEN (роль publisher), задайте META как путь к каталогу markup.csv и scenarios.csv, RUN как путь к новому каталогу.
 
 ```sh
 cmake -S card_normalization -B build/cards

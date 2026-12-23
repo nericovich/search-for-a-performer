@@ -21,7 +21,7 @@ def export_sheet(sheet, fields, destination):
         writer = csv.writer(output)
         writer.writerow(fields.values())
         for row in rows:
-            values = [row[i] for i in indices]
+            values = [row[i] if i < len(row) else None for i in indices]
             if any(value is not None for value in values):
                 writer.writerow(values)
 
