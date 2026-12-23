@@ -1,8 +1,0 @@
-{
-    "cmake.sourceDirectory": "${workspaceFolder}/card_normalization",
-    "cmake.buildDirectory": "${workspaceFolder}/build/card_normalization",
-    "cmake.configureSettings": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-    },
-    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
-}

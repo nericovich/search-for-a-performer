@@ -1,4 +1,0 @@
-handle_path /search-api/* {
-	header Cache-Control "no-store"
-	reverse_proxy 127.0.0.1:18765
-}

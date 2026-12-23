@@ -1,5 +1,0 @@
-mode,input_snapshots,elapsed_ms,peak_rss_bytes
-one_date,360,9.18,3112960
-three_dates,1080,21.44,3244032
-append_fourth,360,10.57,3211264
-four_dates,1440,27.39,3293184
