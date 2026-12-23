@@ -5,6 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 node -e 'if (+process.versions.node.split(".")[0] < 24) throw Error("Node.js 24+ required")'
 python3 parser/main.py --dry-run --workbook "outputs/Парсинг S025–S120.xlsx" --scenarios S025
+python3 parser/api_main.py --dry-run --workbook "outputs/Парсинг S025–S120.xlsx" --scenarios S025
+python3 parser/test_api_collection.py
 cmake -S card_normalization -B "$work/build"
 cmake --build "$work/build" --parallel 4
 python3 card_normalization/export_metadata.py outputs/Качество_поиска_—_согласованная_разметка.xlsx "$work/metadata"

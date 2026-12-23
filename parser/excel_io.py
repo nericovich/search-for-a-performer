@@ -53,3 +53,40 @@ def write_card_row(ws_razm, row_idx: int, card_url: str, date_str: str, card_pat
     ws_razm.cell(row_idx, 7).value = date_str    # G: Дата сбора
     ws_razm.cell(row_idx, 19).value = card_paths # S: Снимок карточки
     ws_razm.cell(row_idx, 20).value = serp_path  # T: Снимок выдачи / ID сбора
+
+def get_pending_tasks_from_scenarios(
+    ws_razm,
+    scenarios: dict,
+    target_slice: str,
+    supported_platforms: set,
+    target_scenarios: set | None = None,
+) -> dict:
+
+    # 1. Индекс строк «Разметки» по ключу (scen_id, slice, platform)
+    row_index = {}
+    for row_idx in range(11, ws_razm.max_row + 1):
+        row_id = ws_razm.cell(row_idx, 1).value
+        scen_id = ws_razm.cell(row_idx, 2).value
+        slice_name = ws_razm.cell(row_idx, 3).value
+        platform = ws_razm.cell(row_idx, 4).value
+        pos = ws_razm.cell(row_idx, 5).value
+        if not row_id or not scen_id:
+            continue
+        key = (scen_id, slice_name, platform)
+        row_index.setdefault(key, []).append((row_idx, row_id, pos))
+
+    # 2. Очередь из «Сценарии»: все сценарии, отфильтрованные по target_scenarios
+    tasks = {}
+    for scen_id in scenarios.keys():
+        if target_scenarios and scen_id not in target_scenarios:
+            continue
+        for platform in supported_platforms:
+            key = (scen_id, target_slice, platform)
+            rows = row_index.get(key, [])
+            if rows:
+                tasks[key] = rows
+            else:
+                # Сценария ещё нет в «Разметке» — всё равно ставим в очередь,
+                # row_idx=None, чтобы main.py знал: писать в Excel некуда.
+                tasks[key] = [(None, f"{scen_id}-{target_slice}-{platform}", 1)]
+    return tasks

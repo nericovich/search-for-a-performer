@@ -113,7 +113,7 @@ async def collect_and_store(page, archive_dir, scenario, slice_name, platform, q
         url = urls[position - 1]
         try:
             paths = await capturer.capture_card_artifacts(page, archive_dir, url, row_id)
-            excel_io.write_card_row(worksheet, row_index, url, date, paths, screenshot)
+            excel_io.write_card_row(worksheet, row_index, url, date, paths["paths_str"], screenshot)
             logger.info("Карточка сохранена: %s, позиция %s", row_id, position)
         except Exception:
             logger.exception("Ошибка сохранения карточки %s, позиция %s", row_id, position)

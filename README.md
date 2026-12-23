@@ -5,7 +5,7 @@
 | Этап | Код и инструкции |
 | --- | --- |
 | Сценарии и ручная оценка | [Рабочие таблицы](outputs/) |
-| Сбор поисковой выдачи | [Сборщик Excel](parser/README.md) · [Отдельная версия с записью в API](https://github.com/nericovich/search-for-a-performer/tree/1d1cc2676b62df2c09778f0d711574334818dbac/parser) |
+| Сбор поисковой выдачи | [Сборщик Excel и API](parser/README.md) |
 | Хранилище истории и внешний API | [Инструкция участника](storage/PARTICIPANTS.md) · [Обслуживание PostgreSQL и API](storage/README.md) |
 | Нормализация карточек и органического топ-5 | [Нормализатор](card_normalization/README.md) |
 | Массовая обработка и замеры | [Обработчик C++](handler/README.md) |

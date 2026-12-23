@@ -12,3 +12,10 @@ __pycache__/
 /parser/archive*
 /build/cards/
 /parser/рабочая-копия.xlsx
+
+.capture-outbox/
+progress_state.json
+failed_tasks.json
+parser_errors.log
+dependency-install.log
+verify-output.log
