@@ -1,0 +1,23 @@
+{
+  "inputs": [
+    {
+      "name": "Разметка A (2).xlsx",
+      "sha256": "bb67f0b2e7d6867b8eda7a8f330e66906ac98e2f006a294fee6367dea56c8898"
+    },
+    {
+      "name": "Разметка B (2).xlsx",
+      "sha256": "6d86c9f6cb7109591aeea8b1436be33873aa3a4a1283a13012bab5a9217d5d2b"
+    }
+  ],
+  "cards_per_assessor": 45,
+  "matched_archive_ids": 45,
+  "service_agreement": {
+    "same": 31,
+    "total": 45
+  },
+  "condition_agreement": {
+    "same": 13,
+    "total": 15
+  },
+  "status": "independent assessments, not adjudicated"
+}

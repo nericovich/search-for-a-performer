@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: search_quality
+      POSTGRES_USER: search_quality
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - ./migrations/002_card_workflow.sql:/docker-entrypoint-initdb.d/002-card-workflow.sql:ro
+      - ./migrations/003_photo_upload.sql:/docker-entrypoint-initdb.d/003-photo-upload.sql:ro
+      - ./migrations/004_capture_ingest.sql:/docker-entrypoint-initdb.d/004-capture-ingest.sql:ro
+      - ./migrations/005_capture_normalizations.sql:/docker-entrypoint-initdb.d/005-capture-normalizations.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U search_quality -d search_quality"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: .
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN}
+      S3_BUCKET: ${S3_BUCKET:-prod-m3107}
+      AWS_SHARED_CREDENTIALS_FILE: /run/s3/credentials
+      AWS_EC2_METADATA_DISABLED: "true"
+    ports:
+      - "127.0.0.1:${API_PORT:-18765}:8000"
+    volumes:
+      - ./imports:/imports:ro
+      - ./secrets:/run/s3:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres:
