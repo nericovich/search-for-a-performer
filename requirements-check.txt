@@ -1,0 +1,5 @@
+-r dashboard/requirements-pdf.txt
+-r dashboard/requirements-audit.txt
+-r parser/requirements.txt
+-r storage/requirements.txt
+httpx>=0.27,<1

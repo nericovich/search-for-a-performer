@@ -1,0 +1,167 @@
+<div id="spb-demo" lang="ru">
+<style>
+#spb-demo {--space:var(--font-size-base);container-type:inline-size}
+#spb-demo .stack {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space)}
+#spb-demo .line {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:calc(var(--space)*.5)}
+#spb-demo .positions {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:calc(var(--space)*.45)}
+#spb-demo .site {display:grid;align-items:center;grid-template-columns:1fr 2fr .65fr;gap:var(--space)}
+#spb-demo .dot {display:inline-block;width:.8em;height:.8em;border-radius:25%;margin-right:.35em}
+#spb-demo .yes {--tone:var(--viz-series-1)}
+#spb-demo .no {--tone:var(--muted-foreground)}
+#spb-demo .maybe {--tone:var(--viz-series-2)}
+#spb-demo .dot {background:var(--tone)}
+#spb-demo .positions button {background:color-mix(in srgb,var(--tone) 21%,transparent)}
+#spb-demo .legend {display:flex;flex-wrap:wrap;column-gap:var(--space)}
+#spb-demo .value {text-align:right;font-weight:500;white-space:nowrap}
+#spb-demo [hidden] {display:none!important}
+@container(max-width:570px){
+ #spb-demo .site {grid-template-columns:1fr auto;gap:calc(var(--space)*.4)}
+ #spb-demo .positions {grid-area:2/1/3/3}
+}
+</style>
+<div class="stack">
+<div class="nav nav-pills" role="tablist" aria-label="Раздел">
+<button type="button" class="nav-link active" id="case-tab" role="tab" aria-selected="true" aria-controls="case-view">Качество · S019</button>
+<button type="button" class="nav-link" id="mass-tab" role="tab" aria-selected="false" aria-controls="mass-view">Сбор выдач</button>
+</div>
+<section class="stack" id="case-view" role="tabpanel" aria-labelledby="case-tab">
+<div class="line"><h2 id="query"></h2><span class="text-small text-muted">26 ноября 2026</span></div>
+<div class="viz-grid" id="quality"></div>
+<div class="stack">
+<div class="line"><h3>Позиции в сохранённой выдаче</h3><span class="text-muted text-small">Границы точности по 5 карточкам</span></div>
+<div class="stack" id="matrix"></div>
+<div class="legend text-small">
+<span><i class="dot yes"></i>Точное совпадение</span>
+<span><i class="dot no"></i>Частичное</span>
+<span><i class="dot maybe"></i>Недостаточно данных</span>
+</div>
+</div>
+<div class="card" id="decision" aria-live="polite"></div>
+<p class="text-muted text-small">Верхняя граница учитывает возможные совпадения с оценкой unknown. Органический порядок не подтверждён. У Профи.ру в поисковой фразе из ссылок нет слов «на дому».</p>
+</section>
+<section class="stack" id="mass-view" role="tabpanel" aria-labelledby="mass-tab" hidden>
+<div class="line"><h2>Массовый сбор · S025–S120</h2><span class="text-small text-muted" id="inventory"></span></div>
+<div class="viz-controls">
+<label class="form-label">Сбор<select class="form-select" id="period"></select></label>
+<label class="form-label">Попытка<select class="form-select" id="choice"><option value="is_first">Первая</option><option value="is_last">Последняя</option></select></label>
+<label class="form-label">Тип запроса<select class="form-select" id="category"><option value="">Все типы</option></select></label>
+<label class="form-label">Площадка<select class="form-select" id="platform"><option value="">Все площадки</option></select></label>
+</div>
+<div class="viz-grid" id="volume" aria-live="polite"></div>
+<div class="stack" id="overview"></div>
+<div class="stack" id="compare"></div>
+<div class="stack" id="retry"></div>
+<p class="text-small text-muted" id="warning"></p>
+</section>
+</div>
+</div>
+<script>
+(()=>{
+const data=/*DATA*/;
+const root=document.getElementById('spb-demo');
+const el=id=>root.querySelector('#'+id);
+const unique=a=>Array.from(new Set(a));
+const fmt=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2});
+const percent=(n,d)=>d?fmt(100*n/d)+'%':'—';
+const sum=(a,k)=>a.reduce((s,r)=>s+r[k],0);
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const records=data.records.map(row=>Object.fromEntries(data.fields.map((k,i)=>[k,row[i]])));
+const sites=unique(data.cards.map(c=>c.site));
+const rounds=unique(records.map(r=>r.round));
+const stat=(name,value,note)=>'<div class="card viz-stat"><div class="text-muted">'+esc(name)+'</div><div class="viz-stat-value tabular-nums">'+esc(value)+'</div><div class="text-small">'+esc(note)+'</div></div>';
+const exact=cards=>cards.filter(c=>c.grade==='yes').length;
+const maybe=cards=>cards.filter(c=>c.grade==='maybe').length;
+const grades={yes:'Точное совпадение',maybe:'Недостаточно данных',no:'Частичное совпадение'};
+const hit=sites.filter(s=>exact(data.cards.filter(c=>c.site===s))).length;
+el('query').textContent=data.query[0].toUpperCase()+data.query.slice(1);
+el('quality').innerHTML=stat('Точные ответы',exact(data.cards)+' из '+data.cards.length,'по согласованной разметке')+
+ stat('Есть точный ответ',hit+' из '+sites.length,'площадок по одному запросу')+
+ stat('Неопределённые оценки',maybe(data.cards),'могут изменить верхнюю границу');
+let cardId='S019-1-1-4';
+function selectCard(id){
+ const c=data.cards.find(c=>c.id===id);
+ if(!c)return;
+ cardId=id;
+ root.querySelectorAll('[data-id]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===id)));
+ const service={'2':'точно','1':'частично','0':'нет',unknown:'неизвестно'}[c.service];
+ const visit=c.visit==='unknown'?'не подтверждён (unknown)':c.visit;
+ el('decision').innerHTML='<div class="line"><h3>'+esc(c.site)+' · позиция '+c.pos+'</h3><span class="text-muted text-small">'+esc(c.id)+'</span></div>'+
+ '<p><strong>'+grades[c.grade]+'</strong> · Услуга — '+service+' · Выезд — '+visit+'</p>'+
+ (c.evidence?'<p>'+esc(c.evidence)+'</p>':'')+(c.parser?'<p class="text-small">Парсер · '+esc(c.parser)+'</p>':'');
+}
+for(const site of sites){
+ const group=data.cards.filter(c=>c.site===site);
+ const low=exact(group)*20,high=low+maybe(group)*20;
+ const row=document.createElement('div');
+ row.className='site';
+ row.innerHTML='<span>'+esc(site)+'</span><div class="positions"></div><span class="value tabular-nums">'+low+(high===low?'':'–'+high)+'%</span>';
+ for(const c of group){
+  const btn=document.createElement('button');
+  btn.type='button';btn.className='btn viz-tile '+c.grade;btn.dataset.id=c.id;
+  btn.textContent=c.pos;btn.setAttribute('aria-label',site+', позиция '+c.pos+', '+grades[c.grade]);
+  btn.onclick=()=>{selectCard(c.id);save()};
+  row.querySelector('.positions').append(btn);
+ }
+ el('matrix').append(row);
+}
+function table(headers,rows){
+ const line=(row,tag)=>'<tr>'+row.map((v,i)=>'<'+tag+(i?' class="text-end"':'')+'>'+esc(v)+'</'+tag+'>').join('')+'</tr>';
+ return '<div class="table-responsive"><table class="table"><thead>'+line(headers,'th')+'</thead><tbody>'+rows.map(r=>line(r,'td')).join('')+'</tbody></table></div>';
+}
+const dateLabel=d=>d.split('-').reverse().join('.');
+for(const round of rounds){
+ const days=unique(records.filter(r=>r.round===round).map(r=>r.day)).sort();
+ const range=days.length>1?dateLabel(days[0])+' – '+dateLabel(days.at(-1)):dateLabel(days[0]);
+ el('period').add(new Option('№ '+round+' · '+range,round));
+}
+for(const k of ['category','platform'])for(const v of unique(records.map(r=>r[k])))el(k).add(new Option(v,v));
+el('inventory').textContent=fmt(sum(records,'saved'))+' карточек во всех попытках · '+fmt(data.archive)+' в отдельном архиве';
+const pair=r=>r.platform+'|'+r.scenario;
+const empty=r=>r.status==='empty';
+const full=r=>r.status==='ok'&&r.filled===5;
+const unavailable=r=>!['ok','empty'].includes(r.status);
+function render(){
+ const chosen=el('choice').value;
+ const subset=records.filter(r=>['category','platform'].every(k=>!el(k).value||r[k]===el(k).value));
+ const attempts=subset.filter(r=>r.round===+el('period').value);
+ const a=attempts.filter(r=>r[chosen]);
+ const count=a.length,zero=a.filter(empty).length;
+ el('volume').innerHTML=stat('Выдачи',fmt(count),fmt(attempts.length)+' попыток с учётом повторов')+
+  stat('Пустые выдачи',percent(zero,count),zero+' из '+count)+
+  stat('Заполнено позиций',fmt(sum(a,'filled')),'из '+fmt(count*5)+' по журналу');
+ const siteRows=unique([...sites,...a.map(r=>r.platform)]).filter(s=>a.some(r=>r.platform===s)).map(s=>{
+  const g=a.filter(r=>r.platform===s);
+  return [s,g.length,g.filter(full).length,g.filter(r=>r.status==='ok'&&r.filled<5&&!r.unknown_slots).length,
+    g.filter(empty).length,g.filter(unavailable).length,g.filter(r=>r.status==='ok'&&r.unknown_slots>0).length];
+ });
+ el('overview').innerHTML=count?'<h3>Результаты по площадкам · сценариев '+unique(a.map(r=>r.scenario)).length+'</h3>'+table(['Площадка','Всего','Полные','Короткие','Пустые','Недоступны','Порядок неясен'],siteRows):'Для выбранных фильтров нет записей.';
+ const groups=rounds.map(n=>subset.filter(r=>r.round===n&&r[chosen]&&r.matched));
+ const sets=groups.map(g=>new Set(g.map(pair)));
+ const common=groups.map(g=>g.filter(r=>sets.every(s=>s.has(pair(r)))));
+ el('compare').innerHTML=rounds.length<2?'':!common[0].length?'Нет общих пар с совпадающим запросом.':
+   '<h3>Общие пары «сценарий × площадка» по сборам</h3>'+table(['Сбор','Пар','Полные','Пустые','Недоступны','Позиций'],common.map((g,i)=>
+   ['№ '+rounds[i],g.length,g.filter(full).length,g.filter(empty).length,g.filter(unavailable).length,sum(g,'filled')]));
+ root.dispatchEvent(new CustomEvent('selection',{detail:{a}}));
+ const more=attempts.filter(r=>r.attempt>1);
+ const first=attempts.filter(r=>r.is_first&&empty(r));
+ const last=new Map(attempts.filter(r=>r.is_last).map(r=>[pair(r),r]));
+ const recovered=first.filter(r=>last.get(pair(r)).status==='ok'&&last.get(pair(r)).filled>0);
+ const names=unique(recovered.map(r=>r.platform)).map(s=>s+' — '+recovered.filter(r=>r.platform===s).map(r=>r.scenario).join(', '));
+ el('retry').innerHTML=more.length?'<h3>Повторные попытки · '+more.length+'</h3>'+(first.length?'<p>Пустые выдачи, в которых при последней попытке появились карточки — '+recovered.length+' из '+first.length+'.</p><p>'+esc(names.join(' · '))+'</p>':'<p>При первой попытке пустых выдач не было.</p>'):'';
+ el('warning').textContent='Позиций с оценкой — '+fmt(sum(a,'graded'))+' из '+fmt(sum(a,'filled'))+'. Полная выдача означает пять заполненных позиций по журналу. По сверке команды от 13.12.2026 у 478 из 490 позиций Авито есть пометка «Продвинуто», которую исходный журнал не учёл. Органическая точность по массовому сбору не рассчитана.';
+}
+const controls=['choice','period','category','platform'];
+function save(){
+ const state=Object.fromEntries(controls.map(k=>[k,el(k).value]));
+ window.openai?.setWidgetState?.({modelContent:{...state,cardId},privateContent:null})?.catch(()=>{});
+}
+function restore(state){
+ const s=state?.modelContent;
+ for(const k of controls)if(s&&Array.from(el(k).options).some(o=>o.value===s[k]))el(k).value=s[k];
+ selectCard(s?.cardId||cardId);render();
+}
+for(const k of controls)el(k).onchange=()=>{render();save()};
+window.addEventListener('openai:set_globals',e=>restore(e.detail?.globals?.widgetState));
+restore(window.openai?.widgetState);
+})();
+</script>

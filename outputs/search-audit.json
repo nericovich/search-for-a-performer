@@ -1,0 +1,31 @@
+{
+  "profi": {
+    "cards": 485,
+    "descriptions": 466,
+    "missing_about": 18,
+    "names": 484,
+    "unresolved": 1
+  },
+  "providers": {
+    "Профи.ру": {
+      "repeated": 0,
+      "unique": 27
+    },
+    "Яндекс Исполнители": {
+      "repeated": 0,
+      "unique": 44
+    }
+  },
+  "retries": {
+    "Профи.ру S063": {
+      "common": 5,
+      "jaccard": 1.0,
+      "total": 5
+    },
+    "Яндекс Исполнители S025": {
+      "common": 2,
+      "jaccard": 0.25,
+      "total": 8
+    }
+  }
+}
