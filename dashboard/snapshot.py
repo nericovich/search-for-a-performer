@@ -3,8 +3,8 @@
 import argparse
 import csv
 import json
+import hashlib
 import re
-from collections import defaultdict
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -16,6 +16,19 @@ def lines(path):
     with path.open(encoding="utf-8") as f:
         for line in f:
             yield json.loads(line)
+
+
+def provider_id(card, seller):
+    url = urlparse(card["url"])
+    platform = card["platform"]
+    if platform == "Профи.ру":
+        return parse_qs(url.query).get("profileId", [None])[0]
+    if platform == "Яндекс Исполнители":
+        match = re.fullmatch(r"/profile/[^/]+-(\d+)/?", url.path)
+        return match[1] if match else None
+    if platform == "Авито Услуги":
+        return seller
+    return None
 
 
 def export(cache, metadata, target):
@@ -37,7 +50,20 @@ def export(cache, metadata, target):
             (ranked[item["run"]],) = item["results"]
     if grades.keys() != records.keys() or not (ranked.keys() == runs.keys() == versions.keys()):
         raise ValueError("Неполный кеш")
-    tokens = defaultdict(dict)
+    previous_path = target / "cards.csv"
+    previous = {}
+    if previous_path.exists():
+        with previous_path.open(encoding="utf-8", newline="") as stream:
+            previous = {row["row_id"]: row for row in csv.DictReader(stream)}
+    identifiers = {}
+    owners = {}
+    for key, card in records.items():
+        provider = provider_id(card, sellers.get(key))
+        if provider and key in previous and previous[key]["performer"]:
+            identity = (card["platform"], str(provider))
+            token = previous[key]["performer"]
+            if identifiers.setdefault(identity, token) != token or owners.setdefault((identity[0], token), identity) != identity:
+                raise ValueError(f"Неоднозначный ID исполнителя: {key}")
     with (target / "cards.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(
@@ -66,15 +92,9 @@ def export(cache, metadata, target):
                 if term
                 else ""
             )
-            provider = None
-            if p == "Профи.ру":
-                provider = fields.get("profileId", [None])[0]
-            elif p == "Яндекс Исполнители":
-                m = re.fullmatch(r"/profile/[^/]+-(\d+)/?", url.path)
-                provider = m[1] if m else None
-            elif p == "Авито Услуги":
-                provider = sellers.get(key)
-            anon = tokens[p].setdefault(str(provider), len(tokens[p]) + 1) if provider else ""
+            provider = provider_id(card, sellers.get(key))
+            identity = (p, str(provider))
+            anon = identifiers.get(identity, hashlib.sha256(f"{p}\0{provider}".encode()).hexdigest()) if provider else ""
             if "qwen3.5:9b" not in g["note"].lower():
                 raise ValueError("Неизвестный источник оценок")
             writer.writerow(
