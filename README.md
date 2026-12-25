@@ -15,7 +15,7 @@
 
 ## Часть 4. Результаты по 20 декабря 2026 года
 
-[PDF в репозитории](outputs/search-quality-demo-2026-12-13.pdf) · [Таблицы и примеры ошибок](dashboard/итоги.md) · [Методика и команды](dashboard/README.md)
+[Интерактивный HTML-дашборд](dashboard/search-quality-dashboard.html) · [PDF в репозитории](outputs/search-quality-demo-2026-12-13.pdf) · [Таблицы и примеры ошибок](dashboard/итоги.md) · [Методика и команды](dashboard/README.md)
 
 [Итоговая разметка в Excel](outputs/Итоговая%20разметка%20—%20199%20карточек.xlsx) · [Сводная таблица A/B в CSV](outputs/part4/resolved-199.csv)
 
